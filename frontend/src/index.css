@@ -3040,7 +3040,7 @@ body,
 
 .motion-marker-outer {
   position: relative;
-  width: 48px;
+  width: 100%;
   display: flex;
   flex-direction: column;
   align-items: center;

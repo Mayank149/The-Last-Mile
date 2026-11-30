@@ -19,6 +19,13 @@ import {
 import MapView from "../MapView";
 import type { AnimationRoute } from "../MapView";
 import InfoButton from "../InfoButton";
+import {
+  formatDuration,
+  formatEta,
+  getAssignmentKey,
+  type ActiveDispatchLeg,
+  type AssignmentDispatchState,
+} from "../../utils/eta";
 import type {
   AllocationResponse,
   CoverageGapsResponse,
@@ -53,8 +60,11 @@ interface OverviewWorkspaceProps {
   onToggleLayer: (layerKey: keyof OverviewWorkspaceProps["layers"]) => void;
   animationRoutes: AnimationRoute[];
   simulationPreviewRoutes: RouteComparison[];
-  teamMotionStates: Record<string, "en_route" | "arrived">;
+  dispatchLegs: ActiveDispatchLeg[];
+  assignmentDispatchStates: Record<string, AssignmentDispatchState>;
+  teamMotionStates: Record<string, "en_route" | "arrived" | "returning" | "at_base">;
   onTeamArrived: (teamId: string) => void;
+  onResolveIncidents: (incidentIds: string[]) => void;
   onNavigate: (workspace: WorkspaceId) => void;
   onSelectUrgencyFilter: (urgency: UrgencyLevel | "all") => void;
   onRunSimulation: () => void;
@@ -146,8 +156,11 @@ export default function OverviewWorkspace({
   onToggleLayer,
   animationRoutes,
   simulationPreviewRoutes,
+  dispatchLegs,
+  assignmentDispatchStates,
   teamMotionStates,
   onTeamArrived,
+  onResolveIncidents,
   onNavigate,
   onSelectUrgencyFilter,
   onRunSimulation,
@@ -259,22 +272,32 @@ export default function OverviewWorkspace({
               })}
             </div>
 
-            {activeRoute && (
-              <div className="cockpit-route-pill">
-                <span>
-                  <strong>{activeRoute.team_name.split(" ")[0]}</strong> →{" "}
-                  <strong>{activeRoute.incident_id.toUpperCase()}</strong> (
-                  {activeRoute.reachable ? `${activeRoute.current_travel_time_sec}s` : "Blocked"})
-                </span>
-                <button
-                  className="pill-clear-btn"
-                  onClick={onClearActiveRoute}
-                  title="Clear highlighted route"
-                >
-                  <X size={12} />
-                </button>
-              </div>
-            )}
+            {activeRoute && (() => {
+              const activeDispatch =
+                assignmentDispatchStates[getAssignmentKey(activeRoute.team_id, activeRoute.incident_id)];
+              const routeBadge = activeDispatch
+                ? activeDispatch.arrived
+                  ? "Arrived"
+                  : `ETA ${formatEta(activeDispatch.remainingEtaSec)}`
+                : activeRoute.reachable
+                ? formatDuration(activeRoute.current_travel_time_sec ?? 0)
+                : "Blocked";
+              return (
+                <div className="cockpit-route-pill">
+                  <span>
+                    <strong>{activeRoute.team_name.split(" ")[0]}</strong> →{" "}
+                    <strong>{activeRoute.incident_id.toUpperCase()}</strong> ({routeBadge})
+                  </span>
+                  <button
+                    className="pill-clear-btn"
+                    onClick={onClearActiveRoute}
+                    title="Clear highlighted route"
+                  >
+                    <X size={12} />
+                  </button>
+                </div>
+              );
+            })()}
           </div>
 
           {/* Floating Road Disruption Card when a road is clicked */}
@@ -298,7 +321,7 @@ export default function OverviewWorkspace({
                 <strong>
                   {selectedRoad.status === "blocked"
                     ? "BLOCKED"
-                    : `${selectedRoad.effective_travel_time_sec}s`}
+                    : formatDuration(selectedRoad.effective_travel_time_sec)}
                 </strong>{" "}
                 ({selectedRoad.status})
               </div>
@@ -353,6 +376,7 @@ export default function OverviewWorkspace({
               layers={layers}
               animationRoutes={animationRoutes}
               simulationPreviewRoutes={simulationPreviewRoutes}
+              assignmentDispatchStates={assignmentDispatchStates}
               onTeamArrived={onTeamArrived}
             />
           </div>
@@ -575,31 +599,86 @@ export default function OverviewWorkspace({
                 summary="Shows real-time availability and dispatch state for all 5 rescue units (Rafts, Ambulance, Rescue Truck, Recon Unit)."
                 steps={[
                   "Alpha & Charlie are Rescue Rafts; Bravo is an Ambulance; Delta is a Rescue Truck.",
-                  "Echo is currently BUSY on another task and is excluded from automated OR-Tools dispatch.",
-                  "When you run Dispatch (OR-Tools), assigned units transition from AT BASE → EN ROUTE → ON SCENE ✓.",
+                  "Echo is currently BUSY (engaged) and is only assigned if its free-in + buffer + travel beats free units by >15 min.",
+                  "Assigned units transition from AT BASE → EN ROUTE (min ETA) → ARRIVED. Resolving sends units to the next closer incident or back to base.",
                 ]}
               />
             </div>
-            <button className="cmd-card-link" onClick={() => onNavigate("operations")}>
-              Fleet <ArrowUpRight size={13} />
-            </button>
+            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              {(() => {
+                const arrivedIncidentIds = Object.values(assignmentDispatchStates)
+                  .filter((s) => s.kind === "incident" && s.arrived)
+                  .map((s) => s.incidentId);
+                if (arrivedIncidentIds.length > 0) {
+                  return (
+                    <button
+                      className="btn btn-xs btn-ok"
+                      disabled={busy}
+                      onClick={() => onResolveIncidents(arrivedIncidentIds)}
+                      title="Resolve all arrived incidents (dispatches closer freed units to open incidents or returns to base)"
+                    >
+                      Resolve Arrived ({arrivedIncidentIds.length})
+                    </button>
+                  );
+                }
+                return null;
+              })()}
+              <button className="cmd-card-link" onClick={() => onNavigate("operations")}>
+                Fleet <ArrowUpRight size={13} />
+              </button>
+            </div>
           </div>
           <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
             {teams.map((t) => {
-              const assigned = allocation?.optimised.assignments.find((a) => a.team_id === t.id);
+              const teamLegs = dispatchLegs.filter((l) => l.teamId === t.id);
+              const incidentLegs = teamLegs.filter((l) => l.kind === "incident");
+              const returnLeg = teamLegs.find((l) => l.kind === "return_to_base");
+              const states = incidentLegs
+                .map((l) => assignmentDispatchStates[getAssignmentKey(l.teamId, l.incidentId)])
+                .filter((s): s is AssignmentDispatchState => Boolean(s));
+              const returnState = returnLeg
+                ? assignmentDispatchStates[getAssignmentKey(returnLeg.teamId, returnLeg.incidentId)]
+                : undefined;
               const motion = teamMotionStates[t.id];
+
               let statusLabel = "AT BASE";
               let badgeCls = "badge-ok";
-              if (t.availability !== "available") {
-                statusLabel = t.availability.toUpperCase();
-                badgeCls = "badge-warn";
-              } else if (assigned) {
+              let arrivedIncIdsForTeam: string[] = [];
+
+              if (returnState) {
+                if (returnState.arrived || motion === "at_base") {
+                  statusLabel = "AT BASE";
+                  badgeCls = "badge-ok";
+                } else {
+                  statusLabel = `TO BASE · ${formatEta(returnState.remainingEtaSec)}`;
+                  badgeCls = "badge-warn";
+                }
+              } else if (incidentLegs.length > 0) {
+                const enRouteStates = states.filter((s) => !s.arrived);
+                const allArrived =
+                  (states.length > 0 && enRouteStates.length === 0) || motion === "arrived";
+                if (allArrived) {
+                  arrivedIncIdsForTeam = incidentLegs.map((l) => l.incidentId);
+                  const incList = arrivedIncIdsForTeam.map((id) => id.toUpperCase()).join(", ");
+                  statusLabel = `ARRIVED (${incList})`;
+                  badgeCls = "badge-ok";
+                } else if (enRouteStates.length > 0) {
+                  const nextState = enRouteStates.reduce((best, s) =>
+                    s.remainingEtaSec < best.remainingEtaSec ? s : best
+                  );
+                  statusLabel = `EN ROUTE → ${nextState.incidentId.toUpperCase()} · ${formatEta(
+                    nextState.remainingEtaSec
+                  )}`;
+                  badgeCls = "badge-critical";
+                }
+              } else if (t.availability !== "available") {
                 statusLabel =
-                  motion === "arrived"
-                    ? `ON SCENE ✓ (${assigned.incident_id.toUpperCase()})`
-                    : `EN ROUTE → ${assigned.incident_id.toUpperCase()}`;
-                badgeCls = motion === "arrived" ? "badge-ok" : "badge-critical";
+                  t.busy_remaining_sec && t.busy_remaining_sec > 0
+                    ? `BUSY · ${formatEta(t.busy_remaining_sec)} free`
+                    : t.availability.toUpperCase();
+                badgeCls = "badge-warn";
               }
+
               return (
                 <div
                   key={t.id}
@@ -614,9 +693,22 @@ export default function OverviewWorkspace({
                   <span style={{ color: "#e2e8f0", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                     {t.name.split(" ")[0]} ({t.capacity} cap)
                   </span>
-                  <span className={`badge ${badgeCls}`} style={{ fontSize: 9, flexShrink: 0 }}>
-                    {statusLabel}
-                  </span>
+                  <div style={{ display: "flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
+                    <span className={`badge ${badgeCls}`} style={{ fontSize: 9 }}>
+                      {statusLabel}
+                    </span>
+                    {arrivedIncIdsForTeam.length > 0 && (
+                      <button
+                        className="btn btn-xs btn-secondary"
+                        style={{ padding: "1px 6px", fontSize: 9 }}
+                        disabled={busy}
+                        onClick={() => onResolveIncidents(arrivedIncIdsForTeam)}
+                        title={`Resolve ${arrivedIncIdsForTeam.map((i) => i.toUpperCase()).join(", ")}`}
+                      >
+                        Resolve
+                      </button>
+                    )}
+                  </div>
                 </div>
               );
             })}
@@ -673,7 +765,9 @@ export default function OverviewWorkspace({
                 </div>
                 <div className="bottom-stat-line">
                   <span>Travel Time Saved</span>
-                  <strong className="text-green">{allocation.comparison.travel_time_saved_sec}s</strong>
+                  <strong className="text-green">
+                    {formatDuration(allocation.comparison.travel_time_saved_sec)}
+                  </strong>
                 </div>
                 <div className="bottom-stat-line">
                   <span>Priority Covered</span>

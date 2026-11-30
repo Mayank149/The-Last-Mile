@@ -19,8 +19,8 @@ WEIGHT_REPORTING_UNCERTAINTY = 0.20
 WEIGHT_RESOURCE_DEFICIT = 0.15
 
 # Reference travel-time horizon (seconds) for full coverage deficit in this ~3km urban grid
-COVERAGE_HORIZON_SEC = 480.0
-NEARBY_RESOURCE_HORIZON_SEC = 300.0
+COVERAGE_HORIZON_SEC = 1800.0
+NEARBY_RESOURCE_HORIZON_SEC = 1200.0
 
 HUMAN_VERIFICATION_WARNING = (
     "Prioritisation signal for human review only — does NOT estimate or claim a known "
@@ -116,7 +116,7 @@ def compute_zone_gaps(
             factors.append("Zone center currently unreachable by available teams on open road graph.")
         else:
             factors.append(
-                f"Fastest available team ETA (modelled): {best_time_sec:.0f}s (coverage deficit {coverage_deficit:.2f})."
+                f"Fastest available team ETA (modelled): {round(best_time_sec / 60)} min (coverage deficit {coverage_deficit:.2f})."
             )
         if zone_edges and (blocked_in_zone > 0 or degraded_in_zone > 0):
             factors.append(
@@ -130,7 +130,7 @@ def compute_zone_gaps(
             )
         else:
             factors.append(f"Moderate/active reporting ({total_signals} signal(s) observed).")
-        factors.append(f"Nearby available team capacity (<=5 min): {nearby_capacity} unit(s).")
+        factors.append(f"Nearby available team capacity (<=20 min): {nearby_capacity} unit(s).")
 
         assessments.append(
             ZoneGapAssessment(

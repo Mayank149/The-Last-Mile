@@ -12,6 +12,12 @@ import {
 } from "lucide-react";
 import MapView from "../MapView";
 import type { AnimationRoute } from "../MapView";
+import {
+  formatDuration,
+  formatEta,
+  getAssignmentKey,
+  type AssignmentDispatchState,
+} from "../../utils/eta";
 import type {
   AllocationAssignment,
   Coordinates,
@@ -54,6 +60,7 @@ interface MapWorkspaceProps {
   busy: boolean;
   animationRoutes: AnimationRoute[];
   simulationPreviewRoutes?: RouteComparison[];
+  assignmentDispatchStates?: Record<string, AssignmentDispatchState>;
   onTeamArrived?: (teamId: string) => void;
 }
 
@@ -93,6 +100,7 @@ export default function MapWorkspace({
   busy,
   animationRoutes,
   simulationPreviewRoutes = [],
+  assignmentDispatchStates = {},
   onTeamArrived,
 }: MapWorkspaceProps) {
   const isPicking = pickingLocationFor !== null;
@@ -254,21 +262,30 @@ export default function MapWorkspace({
         </div>
 
         {/* Active Route Pill if route selected */}
-        {activeRoute && (
-          <div className="active-route-pill">
-            <span>
-              Route: <strong>{activeRoute.team_name.split(" ")[0]}</strong> →{" "}
-              <strong>{activeRoute.incident_id.toUpperCase()}</strong> ({activeRoute.current_travel_time_sec}s)
-            </span>
-            <button
-              className="pill-clear-btn"
-              onClick={onClearActiveRoute}
-              title="Clear highlighted route"
-            >
-              <X size={12} />
-            </button>
-          </div>
-        )}
+        {activeRoute && (() => {
+          const activeDispatch =
+            assignmentDispatchStates[getAssignmentKey(activeRoute.team_id, activeRoute.incident_id)];
+          const routeStatusText = activeDispatch
+            ? activeDispatch.arrived
+              ? "Arrived"
+              : `ETA ${formatEta(activeDispatch.remainingEtaSec)}`
+            : formatDuration(activeRoute.current_travel_time_sec ?? 0);
+          return (
+            <div className="active-route-pill">
+              <span>
+                Route: <strong>{activeRoute.team_name.split(" ")[0]}</strong> →{" "}
+                <strong>{activeRoute.incident_id.toUpperCase()}</strong> ({routeStatusText})
+              </span>
+              <button
+                className="pill-clear-btn"
+                onClick={onClearActiveRoute}
+                title="Clear highlighted route"
+              >
+                <X size={12} />
+              </button>
+            </div>
+          );
+        })()}
       </div>
 
       {/* Floating Selected Road Disruption Card */}
@@ -291,7 +308,9 @@ export default function MapWorkspace({
           <div className="floating-road-meta">
             Length: <strong>{selectedRoad.length_m}m</strong> · Modelled ETA:{" "}
             <strong>
-              {selectedRoad.status === "blocked" ? "BLOCKED" : `${selectedRoad.effective_travel_time_sec}s`}
+              {selectedRoad.status === "blocked"
+                ? "BLOCKED"
+                : formatDuration(selectedRoad.effective_travel_time_sec)}
             </strong>{" "}
             ({selectedRoad.status})
           </div>
@@ -347,6 +366,7 @@ export default function MapWorkspace({
           layers={layers}
           animationRoutes={animationRoutes}
           simulationPreviewRoutes={simulationPreviewRoutes}
+          assignmentDispatchStates={assignmentDispatchStates}
           onTeamArrived={onTeamArrived}
         />
       </div>

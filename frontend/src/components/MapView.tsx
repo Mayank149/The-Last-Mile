@@ -1,5 +1,12 @@
 import { useEffect, useRef, useCallback } from "react";
 import L from "leaflet";
+import {
+  SIM_TIME_SCALE,
+  formatDuration,
+  formatEta,
+  getAssignmentKey,
+  type AssignmentDispatchState,
+} from "../utils/eta";
 import type {
   AllocationAssignment,
   Coordinates,
@@ -19,8 +26,10 @@ export interface AnimationRoute {
   incidentLabel: string;
   pathCoords: [number, number][];
   color: string;
-  type: "simulation" | "allocation";
+  type: "simulation" | "allocation" | "return_to_base";
   travelTimeSec: number;
+  startedAtMs: number;
+  preTravelDelaySec?: number;
 }
 
 interface RouteGeometry {
@@ -31,11 +40,89 @@ interface RouteGeometry {
 
 interface AnimatedRouteEntry {
   teamId: string;
+  teamName: string;
+  shortName: string;
+  incidentId: string;
+  incidentLabel: string;
+  type: "simulation" | "allocation" | "return_to_base";
   geom: RouteGeometry;
   travelTimeSec: number;
+  startedAtMs: number;
+  preTravelDelaySec: number;
   marker: L.Marker | null;
   trail: L.Polyline | null;
   arrived: boolean;
+  lastStatusKey: string;
+}
+
+function buildMarkerLabel(
+  shortName: string,
+  type: "simulation" | "allocation" | "return_to_base",
+  arrived: boolean,
+  remainingSec: number
+): string {
+  if (type === "return_to_base") {
+    return arrived ? `${shortName} · AT BASE` : `${shortName} · BASE ${formatEta(remainingSec)}`;
+  }
+  return arrived ? `${shortName} · ARRIVED` : `${shortName} · ${formatEta(remainingSec)}`;
+}
+
+function buildMarkerPopupHtml(
+  teamName: string,
+  incidentLabel: string,
+  type: "simulation" | "allocation" | "return_to_base",
+  arrived: boolean,
+  remainingSec: number
+): string {
+  if (type === "return_to_base") {
+    if (arrived) {
+      return (
+        `<strong>${teamName}</strong><br/>` +
+        `Status: <strong style="color:#10b981">At Base</strong><br/>` +
+        `<small>Available for next dispatch</small>`
+      );
+    }
+    return (
+      `<strong>${teamName}</strong><br/>` +
+      `Returning to <strong>Base</strong><br/>` +
+      `<small>Live ETA: <strong>${formatEta(remainingSec)}</strong></small>`
+    );
+  }
+  const routeTag = type === "allocation" ? "Allocated Route" : "Simulated Route";
+  if (arrived) {
+    return (
+      `<strong>${teamName}</strong><br/>` +
+      `Status: <strong style="color:#10b981">Arrived</strong> at <strong>${incidentLabel}</strong><br/>` +
+      `<small>On scene · ${routeTag}</small>`
+    );
+  }
+  return (
+    `<strong>${teamName}</strong><br/>` +
+    `En route → <strong>${incidentLabel}</strong><br/>` +
+    `<small>Live ETA: <strong>${formatEta(remainingSec)}</strong> · ${routeTag}</small>`
+  );
+}
+
+function buildAllocationPolylinePopupHtml(
+  a: AllocationAssignment,
+  state?: AssignmentDispatchState
+): string {
+  if (state?.arrived) {
+    return (
+      `<strong>Allocated: ${a.team_name} → ${a.incident_id.toUpperCase()}</strong><br/>` +
+      `Status: <strong style="color:#10b981">Arrived</strong><br/><small>${a.rationale}</small>`
+    );
+  }
+  if (state) {
+    return (
+      `<strong>Allocated: ${a.team_name} → ${a.incident_id.toUpperCase()}</strong><br/>` +
+      `Live ETA: <strong>${formatEta(state.remainingEtaSec)}</strong><br/><small>${a.rationale}</small>`
+    );
+  }
+  return (
+    `<strong>Proposed: ${a.team_name} → ${a.incident_id.toUpperCase()}</strong><br/>` +
+    `Modelled ETA: <strong>${formatDuration(a.travel_time_sec)}</strong><br/><small>${a.rationale}</small>`
+  );
 }
 
 interface MapViewProps {
@@ -62,6 +149,7 @@ interface MapViewProps {
   };
   animationRoutes: AnimationRoute[];
   simulationPreviewRoutes?: RouteComparison[];
+  assignmentDispatchStates?: Record<string, AssignmentDispatchState>;
   onTeamArrived?: (teamId: string) => void;
 }
 
@@ -127,6 +215,7 @@ export default function MapView({
   layers,
   animationRoutes,
   simulationPreviewRoutes = [],
+  assignmentDispatchStates = {},
   onTeamArrived,
 }: MapViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -134,7 +223,9 @@ export default function MapView({
   const animFrameRef = useRef<number | null>(null);
   const animMarkersRef = useRef<Map<string, AnimatedRouteEntry>>(new Map());
   const animLayerRef = useRef<L.LayerGroup | null>(null);
-  const progressRef = useRef<number>(0);
+  const allocatedPolylinesRef = useRef<
+    Map<string, { poly: L.Polyline; assignment: AllocationAssignment; lastKey: string }>
+  >(new Map());
   const onTeamArrivedRef = useRef(onTeamArrived);
   onTeamArrivedRef.current = onTeamArrived;
   const layerGroupsRef = useRef<{
@@ -330,7 +421,11 @@ export default function MapView({
         .bindPopup(
           `<strong>${edge.name}</strong><br/>` +
             `Class: ${edge.road_type} | Length: ${edge.length_m} m<br/>` +
-            `Modelled time: ${edge.effective_travel_time_sec}s (${edge.status})`
+            `Modelled time: ${
+              edge.status === "blocked"
+                ? "BLOCKED"
+                : formatDuration(edge.effective_travel_time_sec)
+            } (${edge.status})`
         )
         .addTo(groups.roads);
     }
@@ -341,6 +436,7 @@ export default function MapView({
     const groups = layerGroupsRef.current;
     if (!groups) return;
     groups.routes.clearLayers();
+    allocatedPolylinesRef.current.clear();
     if (!layers.routes) return;
 
     for (const r of simulationPreviewRoutes) {
@@ -352,7 +448,9 @@ export default function MapView({
       })
         .bindPopup(
           `<strong>Sim Reachability: ${r.team_name} → ${r.incident_id.toUpperCase()}</strong><br/>` +
-            `Modelled: ${r.current_travel_time_sec}s (Baseline: ${r.baseline_travel_time_sec}s)<br/>` +
+            `Modelled: ${formatDuration(r.current_travel_time_sec ?? 0)} (Baseline: ${formatDuration(
+              r.baseline_travel_time_sec ?? 0
+            )})<br/>` +
             `<small>${r.note}</small>`
         )
         .addTo(groups.routes);
@@ -360,32 +458,63 @@ export default function MapView({
 
     for (const a of allocationAssignments) {
       if (a.path_coords.length === 0) continue;
-      L.polyline(a.path_coords, {
+      const key = getAssignmentKey(a.team_id, a.incident_id);
+      const state = assignmentDispatchStates[key];
+      const statusKey = state
+        ? state.arrived
+          ? "arrived"
+          : formatEta(state.remainingEtaSec)
+        : "static";
+      const poly = L.polyline(a.path_coords, {
         color: "#a855f7",
         weight: 4,
         opacity: 0.8,
         dashArray: "8 4",
       })
-        .bindPopup(
-          `<strong>Proposed: ${a.team_name} → ${a.incident_id.toUpperCase()}</strong><br/>` +
-            `Modelled ETA: ${a.travel_time_sec}s<br/><small>${a.rationale}</small>`
-        )
+        .bindPopup(buildAllocationPolylinePopupHtml(a, state))
         .addTo(groups.routes);
+      allocatedPolylinesRef.current.set(key, { poly, assignment: a, lastKey: statusKey });
     }
 
     if (activeRoute && activeRoute.reachable && activeRoute.path_coords.length > 0) {
+      const activeKey = getAssignmentKey(activeRoute.team_id, activeRoute.incident_id);
+      const activeDispatch = assignmentDispatchStates[activeKey];
+      const activeMeta = activeDispatch?.arrived
+        ? `Status: <strong style="color:#10b981">Arrived</strong>`
+        : activeDispatch
+        ? `Live ETA: <strong>${formatEta(activeDispatch.remainingEtaSec)}</strong>`
+        : `Modelled: ${formatDuration(activeRoute.current_travel_time_sec ?? 0)} (Baseline: ${formatDuration(
+            activeRoute.baseline_travel_time_sec ?? 0
+          )})`;
+
       L.polyline(activeRoute.path_coords, {
         color: activeRoute.route_status === "detoured_or_delayed" ? "#facc15" : "#22c55e",
         weight: 5.5,
         opacity: 0.95,
       })
         .bindPopup(
-          `<strong>${activeRoute.team_name} → ${activeRoute.incident_label}</strong><br/>` +
-            `Modelled: ${activeRoute.current_travel_time_sec}s (Baseline: ${activeRoute.baseline_travel_time_sec}s)`
+          `<strong>${activeRoute.team_name} → ${activeRoute.incident_label}</strong><br/>${activeMeta}`
         )
         .addTo(groups.routes);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeRoute, allocationAssignments, simulationPreviewRoutes, layers.routes]);
+
+  // Keep allocated route polyline popups synced with live ETA / arrival without recreating layers
+  useEffect(() => {
+    for (const [key, entry] of allocatedPolylinesRef.current.entries()) {
+      const state = assignmentDispatchStates[key];
+      const nextKey = state
+        ? state.arrived
+          ? "arrived"
+          : formatEta(state.remainingEtaSec)
+        : "static";
+      if (nextKey !== entry.lastKey) {
+        entry.lastKey = nextKey;
+        entry.poly.setPopupContent(buildAllocationPolylinePopupHtml(entry.assignment, state));
+      }
+    }
+  }, [assignmentDispatchStates]);
 
   // Render Shelters
   useEffect(() => {
@@ -471,23 +600,28 @@ export default function MapView({
 
     for (const inc of incidents) {
       if (!inc.coordinates) continue;
-      const color = URGENCY_COLORS[inc.urgency] ?? "#ef4444";
-      const badgeText =
-        inc.urgency === "critical"
-          ? "CRIT"
-          : inc.urgency === "high"
-          ? "HIGH"
-          : inc.urgency === "medium"
-          ? "MED"
-          : "LOW";
+      const isResolved = inc.status === "resolved";
+      const color = isResolved ? "#10b981" : (URGENCY_COLORS[inc.urgency] ?? "#ef4444");
+      const badgeText = isResolved
+        ? "RESOLVED"
+        : inc.urgency === "critical"
+        ? "CRIT"
+        : inc.urgency === "high"
+        ? "HIGH"
+        : inc.urgency === "medium"
+        ? "MED"
+        : "LOW";
       const unverifiedCls =
-        inc.verification !== "verified" ? " incident-beacon--unverified" : "";
+        !isResolved && inc.verification !== "verified" ? " incident-beacon--unverified" : "";
+      const resolvedCls = isResolved ? " incident-beacon--resolved" : "";
 
       const icon = L.divIcon({
         className: "incident-beacon-wrapper",
-        html: `<div class="incident-beacon incident-beacon--${inc.urgency}${unverifiedCls}" style="--inc-color: ${color}">
-          <div class="incident-beacon-ring"></div>
-          <div class="incident-beacon-ring-secondary"></div>
+        html: `<div class="incident-beacon incident-beacon--${inc.urgency}${unverifiedCls}${resolvedCls}" style="--inc-color: ${color};${
+          isResolved ? " opacity: 0.65;" : ""
+        }">
+          <div class="incident-beacon-ring"${isResolved ? ' style="animation:none;opacity:0;"' : ""}></div>
+          <div class="incident-beacon-ring-secondary"${isResolved ? ' style="animation:none;opacity:0;"' : ""}></div>
           <div class="incident-beacon-core">${getBeaconSvg(inc.urgency)}</div>
           <div class="incident-beacon-tag">${inc.id.toUpperCase()} · ${badgeText}</div>
         </div>`,
@@ -573,47 +707,79 @@ export default function MapView({
   );
 
   // Create the vehicle-specific team icon for animation markers (Raft, Ambulance, Truck, Recon)
-  const createTeamIcon = useCallback((teamName: string, capabilities: string[], teamLabel: string) => {
-    const spec = getTeamVehicleSpec(teamName, capabilities);
-    return L.divIcon({
-      className: "rescue-team-motion-icon",
-      html: `<div class="motion-marker-outer" style="--team-color: ${spec.color}">
+  const createTeamIcon = useCallback(
+    (teamName: string, capabilities: string[], labelText: string, arrived: boolean) => {
+      const spec = getTeamVehicleSpec(teamName, capabilities);
+      return L.divIcon({
+        className: "rescue-team-motion-icon",
+        html: `<div class="motion-marker-outer${arrived ? " motion-marker-arrived" : ""}" style="--team-color: ${spec.color}">
         <div class="motion-marker-ping"></div>
         <div class="motion-marker-dot motion-marker-dot--vehicle">${spec.svg}</div>
-        <div class="motion-marker-label">${teamLabel}</div>
+        <div class="motion-marker-label">${labelText}</div>
       </div>`,
-      iconSize: [68, 40],
-      iconAnchor: [34, 13],
-    });
-  }, []);
+        iconSize: [116, 40],
+        iconAnchor: [58, 13],
+      });
+    },
+    []
+  );
 
   const applyProgressToMarkers = useCallback(
-    (globalProgress: number, maxDurationSec: number) => {
-      const elapsedSec = globalProgress * maxDurationSec;
+    (nowMs: number) => {
+      let allDone = true;
       for (const entry of animMarkersRef.current.values()) {
-        const routeDurationSec = Math.max(entry.travelTimeSec || 120, 1);
-        const routeFraction = Math.min(Math.max(elapsedSec / routeDurationSec, 0), 1);
+        const elapsedSimSec = Math.max(0, (nowMs - entry.startedAtMs) / 1000) * SIM_TIME_SCALE;
+        const routeDurationSec = Math.max(entry.travelTimeSec || 60, 1);
+        const totalArrived = elapsedSimSec >= routeDurationSec;
+        if (!totalArrived) allDone = false;
+
+        const preDelay = Math.min(entry.preTravelDelaySec, Math.max(0, routeDurationSec - 1));
+        const travelWindowSec = Math.max(routeDurationSec - preDelay, 1);
+        const routeFraction =
+          elapsedSimSec <= preDelay
+            ? 0
+            : Math.min(Math.max((elapsedSimSec - preDelay) / travelWindowSec, 0), 1);
+
+        const arrived = routeFraction >= 1 || totalArrived;
+        const remainingSec = arrived ? 0 : Math.max(1, Math.ceil(routeDurationSec - elapsedSimSec));
         const { pos, trailCoords } = evaluateRouteAtFraction(entry.geom, routeFraction);
+
         if (entry.marker) {
           entry.marker.setLatLng(pos);
-          if (routeFraction >= 1 && !entry.arrived) {
-            entry.arrived = true;
-            onTeamArrivedRef.current?.(entry.teamId);
+          const nextStatusKey = arrived ? "arrived" : formatEta(remainingSec);
+          if (nextStatusKey !== entry.lastStatusKey) {
+            entry.lastStatusKey = nextStatusKey;
             const el = entry.marker.getElement();
             if (el) {
-              const outer = el.querySelector(".motion-marker-outer");
-              outer?.classList.add("motion-marker-arrived");
               const lbl = el.querySelector(".motion-marker-label");
-              if (lbl && lbl.textContent && !lbl.textContent.includes("✓")) {
-                lbl.textContent = `${lbl.textContent} ✓`;
+              if (lbl) {
+                lbl.textContent = buildMarkerLabel(entry.shortName, entry.type, arrived, remainingSec);
+              }
+              if (arrived) {
+                el.querySelector(".motion-marker-outer")?.classList.add("motion-marker-arrived");
               }
             }
+            entry.marker.setPopupContent(
+              buildMarkerPopupHtml(
+                entry.teamName,
+                entry.incidentLabel,
+                entry.type,
+                arrived,
+                remainingSec
+              )
+            );
+          }
+
+          if (arrived && !entry.arrived) {
+            entry.arrived = true;
+            onTeamArrivedRef.current?.(entry.teamId);
           }
         }
         if (entry.trail) {
           entry.trail.setLatLngs(trailCoords);
         }
       }
+      return allDone;
     },
     [evaluateRouteAtFraction]
   );
@@ -629,16 +795,22 @@ export default function MapView({
 
     if (animationRoutes.length === 0) return;
 
-    let maxDurationSec = 60;
+    const nowMs = Date.now();
+
     for (const route of animationRoutes) {
       if (route.pathCoords.length < 2) continue;
-      if (route.travelTimeSec > maxDurationSec) {
-        maxDurationSec = route.travelTimeSec;
-      }
 
       const geom = buildRouteGeometry(route.pathCoords);
       const startPos = route.pathCoords[0];
-      const shortName = route.teamName.split(" ")[0];
+      const shortName = route.teamName.split(" ")[0].toUpperCase();
+      const incidentDisplay = route.incidentLabel || route.incidentId.toUpperCase();
+      const routeDurationSec = Math.max(route.travelTimeSec || 60, 1);
+      const elapsedSimSec = Math.max(0, (nowMs - route.startedAtMs) / 1000) * SIM_TIME_SCALE;
+      const initialArrived = elapsedSimSec >= routeDurationSec;
+      const initialRemaining = initialArrived
+        ? 0
+        : Math.max(1, Math.ceil(routeDurationSec - elapsedSimSec));
+      const initialStatusKey = initialArrived ? "arrived" : formatEta(initialRemaining);
 
       let trail: L.Polyline | null = null;
       if (layers.routes) {
@@ -661,33 +833,48 @@ export default function MapView({
       let marker: L.Marker | null = null;
       if (layers.teams) {
         const teamObj = teams.find((t) => t.id === route.teamId);
-        const icon = createTeamIcon(route.teamName, teamObj?.capabilities ?? [], shortName);
+        const icon = createTeamIcon(
+          route.teamName,
+          teamObj?.capabilities ?? [],
+          buildMarkerLabel(shortName, route.type, initialArrived, initialRemaining),
+          initialArrived
+        );
         marker = L.marker([startPos[0], startPos[1]], {
           icon,
           zIndexOffset: 1000,
           interactive: true,
         })
           .bindPopup(
-            `<strong>${route.teamName}</strong><br/>` +
-              `En route → <strong>${route.incidentLabel || route.incidentId.toUpperCase()}</strong><br/>` +
-              `<small>Modelled ETA: ${Math.round(route.travelTimeSec)}s · ${
-                route.type === "allocation" ? "Allocated Route" : "Simulated Route"
-              }</small>`
+            buildMarkerPopupHtml(
+              route.teamName,
+              incidentDisplay,
+              route.type,
+              initialArrived,
+              initialRemaining
+            )
           )
           .addTo(animLayer);
       }
 
       animMarkersRef.current.set(`${route.teamId}-${route.incidentId}-${route.type}`, {
         teamId: route.teamId,
+        teamName: route.teamName,
+        shortName,
+        incidentId: route.incidentId,
+        incidentLabel: incidentDisplay,
+        type: route.type,
         geom,
-        travelTimeSec: route.travelTimeSec || 120,
+        travelTimeSec: routeDurationSec,
+        startedAtMs: route.startedAtMs,
+        preTravelDelaySec: route.preTravelDelaySec ?? 0,
         marker,
         trail,
-        arrived: false,
+        arrived: initialArrived,
+        lastStatusKey: initialStatusKey,
       });
     }
 
-    applyProgressToMarkers(progressRef.current, maxDurationSec);
+    applyProgressToMarkers(nowMs);
   }, [
     animationRoutes,
     teams,
@@ -698,10 +885,9 @@ export default function MapView({
     applyProgressToMarkers,
   ]);
 
-  // Animation loop: smoothly dispatch teams along assigned road routes and arrive on scene (no looping teleport)
+  // Animation loop: smoothly dispatch teams along assigned road routes synced with per-route startedAtMs
   useEffect(() => {
     if (animationRoutes.length === 0) {
-      progressRef.current = 0;
       if (animFrameRef.current) {
         cancelAnimationFrame(animFrameRef.current);
         animFrameRef.current = null;
@@ -709,30 +895,18 @@ export default function MapView({
       return;
     }
 
-    progressRef.current = 0;
-    const maxDurationSec = animationRoutes.reduce(
-      (max, r) => Math.max(max, r.travelTimeSec || 120),
-      60
-    );
-    // Scale playback to a relaxed ~28s visual window while preserving relative travel-time ratios
-    const playbackDurationMs = 28000;
-    applyProgressToMarkers(0, maxDurationSec);
+    const doneInitially = applyProgressToMarkers(Date.now());
+    if (doneInitially) {
+      animFrameRef.current = null;
+      return;
+    }
 
-    let lastTime: number | null = null;
-
-    const tick = (now: number) => {
-      if (lastTime !== null) {
-        const dt = now - lastTime;
-        const increment = dt / playbackDurationMs;
-        const next = Math.min(progressRef.current + increment, 1);
-        progressRef.current = next;
-        applyProgressToMarkers(next, maxDurationSec);
-        if (next >= 1) {
-          animFrameRef.current = null;
-          return;
-        }
+    const tick = () => {
+      const done = applyProgressToMarkers(Date.now());
+      if (done) {
+        animFrameRef.current = null;
+        return;
       }
-      lastTime = now;
       animFrameRef.current = requestAnimationFrame(tick);
     };
 

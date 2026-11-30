@@ -9,6 +9,12 @@ import {
   TrendingDown,
   TrendingUp,
 } from "lucide-react";
+import {
+  formatDuration,
+  formatEta,
+  getAssignmentKey,
+  type AssignmentDispatchState,
+} from "../../utils/eta";
 import type {
   AllocationAssignment,
   AllocationResponse,
@@ -20,9 +26,11 @@ import type {
 interface CoverageAllocationWorkspaceProps {
   gaps: CoverageGapsResponse | null;
   allocation: AllocationResponse | null;
+  assignmentDispatchStates: Record<string, AssignmentDispatchState>;
   busy: boolean;
   onRefreshGaps: () => void;
   onRunAllocation: () => void;
+  onResolveIncidents: (incidentIds: string[]) => void;
   onNavigate: (workspace: WorkspaceId) => void;
   onSelectActiveRoute: (route: RouteComparison | null) => void;
 }
@@ -30,9 +38,11 @@ interface CoverageAllocationWorkspaceProps {
 export default function CoverageAllocationWorkspace({
   gaps,
   allocation,
+  assignmentDispatchStates,
   busy,
   onRefreshGaps,
   onRunAllocation,
+  onResolveIncidents,
   onNavigate,
   onSelectActiveRoute,
 }: CoverageAllocationWorkspaceProps) {
@@ -304,7 +314,7 @@ export default function CoverageAllocationWorkspace({
                       <div className="comp-metric-box">
                         <span className="comp-metric-val text-green">
                           <TrendingDown size={14} className="inline mr-1" />
-                          {allocation.comparison.travel_time_saved_sec}s
+                          {formatDuration(allocation.comparison.travel_time_saved_sec)}
                         </span>
                         <span className="comp-metric-label">Travel Time Saved</span>
                       </div>
@@ -328,47 +338,110 @@ export default function CoverageAllocationWorkspace({
 
                   {/* Recommended Assignments List */}
                   <div className="assignments-section">
-                    <h4 className="assignments-title">
-                      Optimized Assignments ({allocation.optimised.assignments.length})
-                    </h4>
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        gap: 8,
+                        marginBottom: 8,
+                      }}
+                    >
+                      <h4 className="assignments-title" style={{ margin: 0 }}>
+                        Optimized Assignments ({allocation.optimised.assignments.length})
+                      </h4>
+                      {(() => {
+                        const arrivedIds = allocation.optimised.assignments
+                          .filter(
+                            (a) =>
+                              assignmentDispatchStates[getAssignmentKey(a.team_id, a.incident_id)]
+                                ?.arrived
+                          )
+                          .map((a) => a.incident_id);
+                        if (arrivedIds.length > 0) {
+                          return (
+                            <button
+                              className="btn btn-xs btn-ok"
+                              disabled={busy}
+                              onClick={() => onResolveIncidents(arrivedIds)}
+                              title="Resolve all arrived incidents simultaneously"
+                            >
+                              Resolve Arrived ({arrivedIds.length})
+                            </button>
+                          );
+                        }
+                        return null;
+                      })()}
+                    </div>
 
                     <div className="assignments-list">
-                      {allocation.optimised.assignments.map((a) => (
-                        <div key={`${a.team_id}-${a.incident_id}`} className="assignment-card">
-                          <div className="assignment-header">
-                            <div className="assignment-title">
-                              <strong>{a.team_name}</strong> → <strong>{a.incident_id.toUpperCase()}</strong>
+                      {allocation.optimised.assignments.map((a) => {
+                        const dispatchState =
+                          assignmentDispatchStates[getAssignmentKey(a.team_id, a.incident_id)];
+                        const isArrived = dispatchState?.arrived ?? false;
+                        return (
+                          <div key={`${a.team_id}-${a.incident_id}`} className="assignment-card">
+                            <div className="assignment-header">
+                              <div className="assignment-title">
+                                <strong>{a.team_name}</strong> → <strong>{a.incident_id.toUpperCase()}</strong>
+                              </div>
+                              <div className="assignment-tags">
+                                {dispatchState && (
+                                  <span
+                                    className={`badge ${
+                                      isArrived ? "badge-ok" : "badge-critical"
+                                    }`}
+                                  >
+                                    {isArrived ? "Arrived" : "En Route"}
+                                  </span>
+                                )}
+                                <span className={`badge badge-${a.urgency}`}>{a.urgency}</span>
+                                <span className="badge badge-info">P{a.priority_score}</span>
+                              </div>
                             </div>
-                            <div className="assignment-tags">
-                              <span className={`badge badge-${a.urgency}`}>{a.urgency}</span>
-                              <span className="badge badge-info">P{a.priority_score}</span>
+
+                            <div className="assignment-stats">
+                              {isArrived ? (
+                                <span>
+                                  Status: <strong className="text-green">Arrived</strong>
+                                </span>
+                              ) : dispatchState ? (
+                                <span>
+                                  Live ETA: <strong>{formatEta(dispatchState.remainingEtaSec)}</strong>
+                                </span>
+                              ) : (
+                                <span>
+                                  Modelled ETA: <strong>{formatDuration(a.travel_time_sec)}</strong>
+                                </span>
+                              )}
+                              <span>
+                                Distance: <strong>{a.distance_m}m</strong>
+                              </span>
+                            </div>
+
+                            <div className="assignment-rationale">
+                              "{a.rationale}"
+                            </div>
+
+                            <div className="assignment-actions" style={{ display: "flex", gap: 6 }}>
+                              <button
+                                className="btn btn-xs btn-secondary"
+                                onClick={() => handleViewAssignmentOnMap(a)}
+                              >
+                                <MapPin size={11} />
+                                <span>View Route on Map</span>
+                              </button>
+                              <button
+                                className={`btn btn-xs ${isArrived ? "btn-ok" : "btn-secondary"}`}
+                                disabled={busy}
+                                onClick={() => onResolveIncidents([a.incident_id])}
+                              >
+                                <span>Resolve Incident</span>
+                              </button>
                             </div>
                           </div>
-
-                          <div className="assignment-stats">
-                            <span>
-                              Modelled ETA: <strong>{a.travel_time_sec}s</strong>
-                            </span>
-                            <span>
-                              Distance: <strong>{a.distance_m}m</strong>
-                            </span>
-                          </div>
-
-                          <div className="assignment-rationale">
-                            "{a.rationale}"
-                          </div>
-
-                          <div className="assignment-actions">
-                            <button
-                              className="btn btn-xs btn-secondary"
-                              onClick={() => handleViewAssignmentOnMap(a)}
-                            >
-                              <MapPin size={11} />
-                              <span>View Route on Map</span>
-                            </button>
-                          </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
 
                     {/* Unassigned Incidents */}

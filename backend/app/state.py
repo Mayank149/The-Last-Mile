@@ -55,6 +55,9 @@ class ScenarioState:
         self.disclaimer = seed["disclaimer"]
         self.travel_time_note = seed["travel_time_note"]
         self.teams = {t["id"]: RescueTeam(**t) for t in seed["teams"]}
+        for team in self.teams.values():
+            if team.base_coordinates is None:
+                team.base_coordinates = team.coordinates.model_copy()
         self.shelters = {s["id"]: Shelter(**s) for s in seed["shelters"]}
         self.incidents = {i["id"]: Incident(**i) for i in seed["incidents"]}
         self.zones = [ZoneDefinition(**z) for z in seed["zones"]]

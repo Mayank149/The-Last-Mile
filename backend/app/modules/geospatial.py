@@ -8,6 +8,7 @@ from pathlib import Path
 
 import networkx as nx
 
+from app.config import ASSUMED_SPEED_KMH, DEFAULT_SPEED_KMH, INTERSECTION_DELAY_SEC
 from app.models.domain import Coordinates, RoadEdge, RoadNode, RoadStatus
 
 
@@ -103,16 +104,29 @@ class RoadNetwork:
         return sum(1 for e in self.edges.values() if e.status != RoadStatus.OPEN)
 
 
+def _realistic_edge_time_sec(length_m: float, road_type: str) -> float:
+    """Compute realistic urban-flood travel time in seconds from length, class speed, and junction delay."""
+    speed_kmh = ASSUMED_SPEED_KMH.get(road_type, DEFAULT_SPEED_KMH)
+    speed_mps = speed_kmh * 1000.0 / 3600.0
+    return round(length_m / max(speed_mps, 0.1) + INTERSECTION_DELAY_SEC, 2)
+
+
 def load_road_network(data_path: Path) -> RoadNetwork:
     """Load prepared road graph JSON from disk."""
     raw = json.loads(data_path.read_text(encoding="utf-8"))
     nodes = [RoadNode(**n) for n in raw["nodes"]]
-    edges = [
-        RoadEdge(
-            **e,
-            effective_travel_time_sec=e["base_travel_time_sec"],
-            status=RoadStatus.OPEN,
+    edges = []
+    for e in raw["edges"]:
+        edge_data = dict(e)
+        base_time = _realistic_edge_time_sec(edge_data["length_m"], edge_data.get("road_type", "unclassified"))
+        edge_data["base_travel_time_sec"] = base_time
+        edges.append(
+            RoadEdge(
+                **edge_data,
+                effective_travel_time_sec=base_time,
+                status=RoadStatus.OPEN,
+            )
         )
-        for e in raw["edges"]
-    ]
-    return RoadNetwork(metadata=raw["metadata"], nodes=nodes, edges=edges)
+    metadata = dict(raw["metadata"])
+    metadata["assumed_speeds_kmh"] = ASSUMED_SPEED_KMH
+    return RoadNetwork(metadata=metadata, nodes=nodes, edges=edges)

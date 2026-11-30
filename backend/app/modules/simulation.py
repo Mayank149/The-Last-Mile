@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import networkx as nx
 
-from app.config import DEGRADED_TIME_MULTIPLIER
+from app.config import DEGRADED_TIME_MULTIPLIER, DISPATCH_MOBILIZATION_SEC
 from app.models.domain import (
     Coordinates,
     Incident,
@@ -114,6 +114,9 @@ def shortest_path_between(
             path_coords.extend(edge.coords)
         else:
             path_coords.extend(edge.coords[1:])
+
+    if used_edge_ids:
+        total_time += DISPATCH_MOBILIZATION_SEC
 
     return round(total_time, 2), round(total_dist, 2), path_coords, used_edge_ids
 

@@ -2,46 +2,72 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 try:
     from ortools.linear_solver import pywraplp
 except ImportError:
     from ortools.linear_solver.python import pywraplp
 
-from app.models.domain import Incident, RescueTeam, VerificationStatus
+from app.config import ENGAGED_ADVANTAGE_THRESHOLD_SEC, ENGAGED_TEAM_BUFFER_SEC
+from app.models.domain import Incident, IncidentStatus, RescueTeam, VerificationStatus
 from app.modules.geospatial import RoadNetwork
 from app.modules.simulation import shortest_path_between
 
 HUMAN_REVIEW_NOTE = (
     "Recommendations require human coordinator approval; no autonomous dispatch is performed."
 )
-PRIORITY_WEIGHT_SEC = 1000.0
+PRIORITY_WEIGHT_SEC = 100000.0
+
+
+@dataclass
+class TravelOption:
+    total_eta_sec: float
+    solver_cost_sec: float
+    route_travel_time_sec: float
+    busy_wait_sec: float
+    buffer_sec: float
+    distance_m: float
+    path_coords: list[list[float]]
+    is_engaged: bool
+
+
+def _team_timing_overhead(team: RescueTeam) -> tuple[bool, float, float]:
+    """Return (is_engaged, busy_wait_sec, buffer_sec) for an eligible team."""
+    if team.availability == "busy":
+        wait_sec = max(0.0, team.busy_remaining_sec)
+        buf_sec = team.buffer_sec if team.buffer_sec > 0 else ENGAGED_TEAM_BUFFER_SEC
+        return True, wait_sec, buf_sec
+    return False, 0.0, 0.0
 
 
 def run_allocation(
-    network: RoadNtwork,
+    network: RoadNetwork,
     teams: list[RescueTeam],
     incidents: list[Incident],
 ) -> dict:
     """Compute OR-Tools constrained team-to-incident allocation and compare with greedy baseline."""
     active_dg = network.active_digraph()
-    available_teams = [t for t in teams if t.availability == "available"]
+    eligible_teams = [t for t in teams if t.availability != "offline"]
 
     # Precompute reachable travel costs for eligible (team, incident) pairs
-    travel_matrix: dict[tuple[str, str], tuple[float, float, list[list[float]]]] = {}
+    travel_matrix: dict[tuple[str, str], TravelOption] = {}
     ineligible_reasons: dict[str, str] = {}
     eligible_incidents: list[Incident] = []
 
     for inc in incidents:
+        if inc.status == IncidentStatus.RESOLVED:
+            continue
         if inc.coordinates is None or inc.verification != VerificationStatus.VERIFIED:
             ineligible_reasons[inc.id] = (
                 "Location unverified; requires operator verification before assignment."
             )
             continue
 
-        capable_teams = [t for t in available_teams if inc.required_capability in t.capabilities]
+        capable_teams = [t for t in eligible_teams if inc.required_capability in t.capabilities]
         if not capable_teams:
             ineligible_reasons[inc.id] = (
-                f"No available team supports required capability '{inc.required_capability}'."
+                f"No active team supports required capability '{inc.required_capability}'."
             )
             continue
 
@@ -51,8 +77,22 @@ def run_allocation(
                 continue
             res = shortest_path_between(active_dg, network, team.coordinates, inc.coordinates)
             if res is not None:
-                travel_time_sec, dist_m, path_coords, _ = res
-                travel_matrix[(team.id, inc.id)] = (travel_time_sec, dist_m, path_coords)
+                route_time_sec, dist_m, path_coords, _ = res
+                is_engaged, wait_sec, buf_sec = _team_timing_overhead(team)
+                total_eta_sec = round(wait_sec + buf_sec + route_time_sec, 2)
+                solver_cost_sec = round(
+                    total_eta_sec + (ENGAGED_ADVANTAGE_THRESHOLD_SEC if is_engaged else 0.0), 2
+                )
+                travel_matrix[(team.id, inc.id)] = TravelOption(
+                    total_eta_sec=total_eta_sec,
+                    solver_cost_sec=solver_cost_sec,
+                    route_travel_time_sec=route_time_sec,
+                    busy_wait_sec=wait_sec,
+                    buffer_sec=buf_sec,
+                    distance_m=dist_m,
+                    path_coords=path_coords,
+                    is_engaged=is_engaged,
+                )
                 any_reachable = True
 
         if not any_reachable:
@@ -63,8 +103,12 @@ def run_allocation(
 
         eligible_incidents.append(inc)
 
-    optimised = _solve_ortools(available_teams, eligible_incidents, incidents, travel_matrix, ineligible_reasons)
-    baseline = _solve_nearest_baseline(available_teams, eligible_incidents, incidents, travel_matrix, ineligible_reasons)
+    optimised = _solve_ortools(
+        eligible_teams, eligible_incidents, incidents, travel_matrix, ineligible_reasons
+    )
+    baseline = _solve_nearest_baseline(
+        eligible_teams, eligible_incidents, incidents, travel_matrix, ineligible_reasons
+    )
 
     time_saved_sec = round(
         baseline["total_travel_time_sec"] - optimised["total_travel_time_sec"], 2
@@ -80,10 +124,40 @@ def run_allocation(
             "priority_gain": priority_gain,
             "summary": (
                 f"OR-Tools covered priority {optimised['total_priority_covered']} "
-                f"in {optimised['total_travel_time_sec']:.0f}s vs baseline priority "
-                f"{baseline['total_priority_covered']} in {baseline['total_travel_time_sec']:.0f}s."
+                f"in {round(optimised['total_travel_time_sec'] / 60)} min vs baseline priority "
+                f"{baseline['total_priority_covered']} in {round(baseline['total_travel_time_sec'] / 60)} min."
             ),
         },
+    }
+
+
+def _build_assignment_payload(team: RescueTeam, inc: Incident, opt: TravelOption) -> dict:
+    if opt.is_engaged:
+        rationale = (
+            f"Assigned {team.name} (engaged: free in {round(opt.busy_wait_sec / 60)} min + "
+            f"{round(opt.buffer_sec / 60)} min buffer + {round(opt.route_travel_time_sec / 60)} min travel; "
+            f">15 min faster than free alternatives) to priority-{inc.priority_score} incident."
+        )
+    else:
+        rationale = (
+            f"Assigned {team.name} (supports {inc.required_capability}, "
+            f"capacity {team.capacity}) to priority-{inc.priority_score} incident."
+        )
+    return {
+        "incident_id": inc.id,
+        "incident_label": inc.location_hint or inc.id,
+        "priority_score": inc.priority_score,
+        "urgency": inc.urgency.value,
+        "team_id": team.id,
+        "team_name": team.name,
+        "team_status_at_assign": "engaged" if opt.is_engaged else "available",
+        "busy_wait_sec": opt.busy_wait_sec,
+        "buffer_sec": opt.buffer_sec,
+        "route_travel_time_sec": opt.route_travel_time_sec,
+        "travel_time_sec": opt.total_eta_sec,
+        "distance_m": opt.distance_m,
+        "path_coords": opt.path_coords,
+        "rationale": rationale,
     }
 
 
@@ -91,7 +165,7 @@ def _solve_ortools(
     teams: list[RescueTeam],
     eligible_incidents: list[Incident],
     all_incidents: list[Incident],
-    travel_matrix: dict[tuple[str, str], tuple[float, float, list[list[float]]]],
+    travel_matrix: dict[tuple[str, str], TravelOption],
     ineligible_reasons: dict[str, str],
 ) -> dict:
     solver = pywraplp.Solver.CreateSolver("SCIP")
@@ -121,12 +195,12 @@ def _solve_ortools(
         if vars_for_team:
             solver.Add(sum(vars_for_team) <= team.capacity)
 
-    # Minimize travel time - priority reward
+    # Minimize solver cost (applies >15 min threshold for engaged teams vs free teams) - priority reward
     objective = solver.Objective()
     for (tid, iid), var in x.items():
-        travel_time_sec = travel_matrix[(tid, iid)][0]
+        opt = travel_matrix[(tid, iid)]
         inc = next(i for i in eligible_incidents if i.id == iid)
-        cost = travel_time_sec - PRIORITY_WEIGHT_SEC * inc.priority_score
+        cost = opt.solver_cost_sec - PRIORITY_WEIGHT_SEC * inc.priority_score
         objective.SetCoefficient(var, cost)
     objective.SetMinimization()
 
@@ -139,29 +213,13 @@ def _solve_ortools(
             if var.solution_value() > 0.5:
                 team = next(t for t in teams if t.id == tid)
                 inc = next(i for i in eligible_incidents if i.id == iid)
-                t_sec, dist_m, path_coords = travel_matrix[(tid, iid)]
+                opt = travel_matrix[(tid, iid)]
                 assigned_inc_ids.add(iid)
-                assignments.append(
-                    {
-                        "incident_id": inc.id,
-                        "incident_label": inc.location_hint or inc.id,
-                        "priority_score": inc.priority_score,
-                        "urgency": inc.urgency.value,
-                        "team_id": team.id,
-                        "team_name": team.name,
-                        "travel_time_sec": t_sec,
-                        "distance_m": dist_m,
-                        "path_coords": path_coords,
-                        "rationale": (
-                            f"Assigned {team.name} (supports {inc.required_capability}, "
-                            f"modelled ETA {t_sec:.0f}s) to priority-{inc.priority_score} incident."
-                        ),
-                    }
-                )
+                assignments.append(_build_assignment_payload(team, inc, opt))
 
     unassigned: list[dict] = []
     for inc in all_incidents:
-        if inc.id in assigned_inc_ids:
+        if inc.status == IncidentStatus.RESOLVED or inc.id in assigned_inc_ids:
             continue
         reason = ineligible_reasons.get(
             inc.id,
@@ -192,7 +250,7 @@ def _solve_nearest_baseline(
     teams: list[RescueTeam],
     eligible_incidents: list[Incident],
     all_incidents: list[Incident],
-    travel_matrix: dict[tuple[str, str], tuple[float, float, list[list[float]]]],
+    travel_matrix: dict[tuple[str, str], TravelOption],
     ineligible_reasons: dict[str, str],
 ) -> dict:
     """Greedy nearest-eligible-team baseline (FIFO incident order)."""
@@ -202,40 +260,28 @@ def _solve_nearest_baseline(
 
     for inc in eligible_incidents:
         best_team: RescueTeam | None = None
-        best_cost: tuple[float, float, list[list[float]]] | None = None
+        best_opt: TravelOption | None = None
 
         for team in teams:
             if remaining_cap[team.id] < inc.estimated_demand:
                 continue
-            cost = travel_matrix.get((team.id, inc.id))
-            if cost is None:
+            opt = travel_matrix.get((team.id, inc.id))
+            if opt is None:
                 continue
-            if best_cost is None or cost[0] < best_cost[0]:
-                best_cost = cost
+            if best_opt is None or opt.solver_cost_sec < best_opt.solver_cost_sec:
+                best_opt = opt
                 best_team = team
 
-        if best_team is not None and best_cost is not None:
+        if best_team is not None and best_opt is not None:
             remaining_cap[best_team.id] -= inc.estimated_demand
             assigned_inc_ids.add(inc.id)
-            t_sec, dist_m, path_coords = best_cost
-            assignments.append(
-                {
-                    "incident_id": inc.id,
-                    "incident_label": inc.location_hint or inc.id,
-                    "priority_score": inc.priority_score,
-                    "urgency": inc.urgency.value,
-                    "team_id": best_team.id,
-                    "team_name": best_team.name,
-                    "travel_time_sec": t_sec,
-                    "distance_m": dist_m,
-                    "path_coords": path_coords,
-                    "rationale": f"Greedy nearest eligible team ({t_sec:.0f}s).",
-                }
-            )
+            payload = _build_assignment_payload(best_team, inc, best_opt)
+            payload["rationale"] = f"Greedy nearest eligible team ({round(best_opt.total_eta_sec / 60)} min)."
+            assignments.append(payload)
 
     unassigned: list[dict] = []
     for inc in all_incidents:
-        if inc.id in assigned_inc_ids:
+        if inc.status == IncidentStatus.RESOLVED or inc.id in assigned_inc_ids:
             continue
         reason = ineligible_reasons.get(
             inc.id, "No remaining capacity on eligible teams in greedy baseline."

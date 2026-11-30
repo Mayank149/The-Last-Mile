@@ -7,7 +7,14 @@ import {
   Sliders,
   Users,
 } from "lucide-react";
+import {
+  formatDuration,
+  formatEta,
+  getAssignmentKey,
+  type AssignmentDispatchState,
+} from "../../utils/eta";
 import type {
+  AllocationResponse,
   Incident,
   RescueTeam,
   RoadEdge,
@@ -22,6 +29,10 @@ interface OperationsWorkspaceProps {
   roads: RoadEdge[];
   incidents: Incident[];
   teams: RescueTeam[];
+  allocation?: AllocationResponse | null;
+  assignmentDispatchStates?: Record<string, AssignmentDispatchState>;
+  teamMotionStates?: Record<string, "en_route" | "arrived" | "returning" | "at_base">;
+  onResolveIncidents?: (incidentIds: string[]) => void;
   selectedRoad: RoadEdge | null;
   onSelectRoad: (road: RoadEdge | null) => void;
   onDisruptRoad: (status: RoadStatus) => void;
@@ -40,6 +51,10 @@ export default function OperationsWorkspace({
   roads,
   incidents,
   teams,
+  allocation = null,
+  assignmentDispatchStates = {},
+  teamMotionStates = {},
+  onResolveIncidents,
   selectedRoad,
   onSelectRoad,
   onDisruptRoad,
@@ -372,10 +387,16 @@ export default function OperationsWorkspace({
                         <div className="sim-route-details">
                           {r.reachable ? (
                             <span>
-                              Modelled ETA: <strong>{r.current_travel_time_sec}s</strong>{" "}
-                              <span className="text-muted">(Baseline: {r.baseline_travel_time_sec}s)</span>
+                              Modelled ETA:{" "}
+                              <strong>{formatDuration(r.current_travel_time_sec ?? 0)}</strong>{" "}
+                              <span className="text-muted">
+                                (Baseline: {formatDuration(r.baseline_travel_time_sec ?? 0)})
+                              </span>
                               {r.delta_sec && r.delta_sec > 0 && (
-                                <span className="delta-tag text-amber"> +{r.delta_sec}s delay</span>
+                                <span className="delta-tag text-amber">
+                                  {" "}
+                                  +{formatDuration(r.delta_sec)} delay
+                                </span>
                               )}
                             </span>
                           ) : (
@@ -460,13 +481,20 @@ export default function OperationsWorkspace({
                       <span className="badge badge-neutral">P{inc.priority_score}</span>
                     </div>
 
-                    <span
-                      className={`badge ${
-                        inc.verification === "verified" ? "badge-ok" : "badge-warn"
-                      }`}
-                    >
-                      {inc.verification === "verified" ? "Verified Location" : "Unverified Location"}
-                    </span>
+                    <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                      {inc.status === "resolved" ? (
+                        <span className="badge badge-ok">Resolved</span>
+                      ) : inc.status === "assigned" ? (
+                        <span className="badge badge-info">Assigned</span>
+                      ) : null}
+                      <span
+                        className={`badge ${
+                          inc.verification === "verified" ? "badge-ok" : "badge-warn"
+                        }`}
+                      >
+                        {inc.verification === "verified" ? "Verified Location" : "Unverified Location"}
+                      </span>
+                    </div>
                   </div>
 
                   <div className="incident-location-line">
@@ -504,7 +532,7 @@ export default function OperationsWorkspace({
                     </div>
                   )}
 
-                  <div className="incident-action-row">
+                  <div className="incident-action-row" style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                     {inc.verification !== "verified" ? (
                       <button
                         className="btn btn-sm btn-warn w-full justify-center"
@@ -514,13 +542,24 @@ export default function OperationsWorkspace({
                         <span>Verify &amp; Pin Location on Map</span>
                       </button>
                     ) : (
-                      <button
-                        className="btn btn-sm btn-secondary"
-                        onClick={() => onNavigate("map")}
-                      >
-                        <MapPin size={13} />
-                        <span>Inspect on Map ({inc.coordinates?.lat}, {inc.coordinates?.lon})</span>
-                      </button>
+                      <>
+                        <button
+                          className="btn btn-sm btn-secondary"
+                          onClick={() => onNavigate("map")}
+                        >
+                          <MapPin size={13} />
+                          <span>Inspect on Map ({inc.coordinates?.lat}, {inc.coordinates?.lon})</span>
+                        </button>
+                        {inc.status !== "resolved" && onResolveIncidents && (
+                          <button
+                            className="btn btn-sm btn-ok"
+                            disabled={busy}
+                            onClick={() => onResolveIncidents([inc.id])}
+                          >
+                            <span>Mark Resolved</span>
+                          </button>
+                        )}
+                      </>
                     )}
                   </div>
                 </div>
@@ -534,34 +573,68 @@ export default function OperationsWorkspace({
               <h3 className="card-title">Field Rescue Teams ({teams.length})</h3>
             </div>
             <div className="teams-stack">
-              {teams.map((team) => (
-                <div key={team.id} className="team-status-card">
-                  <div className="team-status-top">
-                    <div className="team-name-wrap">
-                      <Users size={16} className="text-sky" />
-                      <strong>{team.name}</strong>
+              {teams.map((team) => {
+                const teamAssignments =
+                  allocation?.optimised.assignments.filter((a) => a.team_id === team.id) ?? [];
+                const states = teamAssignments
+                  .map((a) => assignmentDispatchStates[getAssignmentKey(a.team_id, a.incident_id)])
+                  .filter((s): s is AssignmentDispatchState => Boolean(s));
+                const motion = teamMotionStates[team.id];
+                let statusBadgeText: string = team.availability;
+                let statusBadgeCls =
+                  team.availability === "available" ? "badge-ok" : "badge-neutral";
+
+                if (motion === "returning") {
+                  const retState = assignmentDispatchStates[getAssignmentKey(team.id, "base")];
+                  statusBadgeText = retState
+                    ? `to base · ${formatEta(retState.remainingEtaSec)}`
+                    : "returning to base";
+                  statusBadgeCls = "badge-warn";
+                } else if (motion === "at_base") {
+                  statusBadgeText = "at base";
+                  statusBadgeCls = "badge-ok";
+                } else if (team.availability === "available" && teamAssignments.length > 0) {
+                  const enRouteStates = states.filter((s) => !s.arrived);
+                  const allArrived =
+                    (states.length > 0 && enRouteStates.length === 0) || motion === "arrived";
+                  if (allArrived) {
+                    statusBadgeText = "arrived";
+                    statusBadgeCls = "badge-ok";
+                  } else if (enRouteStates.length > 0) {
+                    const next = enRouteStates.reduce((best, s) =>
+                      s.remainingEtaSec < best.remainingEtaSec ? s : best
+                    );
+                    statusBadgeText = `en route · ${formatEta(next.remainingEtaSec)}`;
+                    statusBadgeCls = "badge-critical";
+                  }
+                } else if (team.availability === "busy" && team.busy_remaining_sec && team.busy_remaining_sec > 0) {
+                  statusBadgeText = `busy · ${formatEta(team.busy_remaining_sec)} free`;
+                  statusBadgeCls = "badge-warn";
+                }
+
+                return (
+                  <div key={team.id} className="team-status-card">
+                    <div className="team-status-top">
+                      <div className="team-name-wrap">
+                        <Users size={16} className="text-sky" />
+                        <strong>{team.name}</strong>
+                      </div>
+                      <span className={`badge ${statusBadgeCls}`}>{statusBadgeText}</span>
                     </div>
-                    <span
-                      className={`badge ${
-                        team.availability === "available" ? "badge-ok" : "badge-neutral"
-                      }`}
-                    >
-                      {team.availability}
-                    </span>
+                    <div className="team-sub-info">
+                      Capacity: <strong>{team.capacity}</strong> · Location:{" "}
+                      {team.coordinates.lat.toFixed(4)}, {team.coordinates.lon.toFixed(4)}
+                    </div>
+                    <div className="team-capabilities">
+                      {team.capabilities.map((c) => (
+                        <span key={c} className="capability-pill">
+                          {c}
+                        </span>
+                      ))}
+                    </div>
                   </div>
-                  <div className="team-sub-info">
-                    Capacity: <strong>{team.capacity}</strong> · Location:{" "}
-                    {team.coordinates.lat.toFixed(4)}, {team.coordinates.lon.toFixed(4)}
-                  </div>
-                  <div className="team-capabilities">
-                    {team.capabilities.map((c) => (
-                      <span key={c} className="capability-pill">
-                        {c}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         </div>

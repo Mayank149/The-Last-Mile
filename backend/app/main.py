@@ -8,14 +8,17 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config import settings
 from app.models.domain import (
     Coordinates,
+    DispatchActivateRequest,
     IncidentCreateRequest,
     IncidentExtractRequest,
+    ResolveIncidentsRequest,
     RoadDisruptionRequest,
     SimulationRunRequest,
     VerificationStatus,
 )
 from app.modules.allocation import run_allocation
 from app.modules.coverage import compute_zone_gaps
+from app.modules.dispatch import activate_dispatch, resolve_incidents_and_dispatch
 from app.modules.incidents import create_incident_record, extract_incident_from_text
 from app.modules.simulation import apply_road_disruptions, run_simulation
 from app.state import get_state
@@ -146,6 +149,31 @@ def run_resource_allocation() -> dict:
         network=s.network,
         teams=list(s.teams.values()),
         incidents=list(s.incidents.values()),
+    )
+
+
+@app.post("/api/dispatch/activate")
+def activate_dispatched_routes(req: DispatchActivateRequest) -> dict:
+    s = get_state()
+    return activate_dispatch(
+        teams=s.teams,
+        incidents=s.incidents,
+        assignments=req.assignments,
+    )
+
+
+@app.post("/api/incidents/resolve")
+def resolve_incidents(req: ResolveIncidentsRequest) -> dict:
+    s = get_state()
+    assert s.network is not None
+    missing = [iid for iid in req.incident_ids if iid not in s.incidents]
+    if missing:
+        raise HTTPException(status_code=404, detail=f"Incidents not found: {', '.join(missing)}")
+    return resolve_incidents_and_dispatch(
+        network=s.network,
+        teams=s.teams,
+        incidents=s.incidents,
+        incident_ids=req.incident_ids,
     )
 
 
