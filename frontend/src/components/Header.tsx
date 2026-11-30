@@ -1,6 +1,7 @@
 import { AlertTriangle, Menu, Play, RotateCcw, Shield, MapPin, Activity, X } from "lucide-react";
 import { useState } from "react";
 import type { ScenarioMetadata } from "../types/domain";
+import InfoButton from "./InfoButton";
 
 interface HeaderProps {
   metadata: ScenarioMetadata;
@@ -94,6 +95,19 @@ export default function Header({
         </div>
 
         <div className="header-right">
+          <InfoButton
+            label="How It Works"
+            title="THE LAST MILE — Guided Workflow"
+            summary="This prototype combines real OpenStreetMap roads for Koramangala & Ejipura with synthetic flood incidents, rescue vehicles (Rafts, Ambulances, Rescue Trucks), and AI-assisted report intake."
+            steps={[
+              "1. Review Incidents (left/top): Critical & High incidents pulse on the map. Unverified reports (like INC-106) must be pinned by an operator before dispatch.",
+              "2. Test Road Disruptions: Click any road segment on the map to Degrade (3x travel time) or Block it, then click 'Simulate Routes' to see reachability & detours (no teams move yet).",
+              "3. Analyze Coverage Gaps: Click 'Analyze' to score zones for response blindspots and reporting uncertainty.",
+              "4. Dispatch Teams (OR-Tools): Click 'Dispatch (OR-Tools)' to compute optimal team-to-incident assignments and watch each vehicle travel along real roads to its assigned incident.",
+            ]}
+            note="All incidents, teams, shelters, and disruptions are synthetic for demonstration. Human review is required before any dispatch."
+          />
+
           <button
             className="action-btn primary-action-btn"
             onClick={onRunSimulation}

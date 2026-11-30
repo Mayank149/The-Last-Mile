@@ -67,6 +67,9 @@ export default function App() {
   const [pickingLocationFor, setPickingLocationFor] = useState<"draft" | string | null>(null);
   const [pickedDraftCoords, setPickedDraftCoords] = useState<Coordinates | null>(null);
 
+  // Real-time Team Dispatch Motion State
+  const [teamMotionStates, setTeamMotionStates] = useState<Record<string, "en_route" | "arrived">>({});
+
   // Map Layer Visibility
   const [layers, setLayers] = useState({
     roads: true,
@@ -119,101 +122,46 @@ export default function App() {
     void loadAll();
   }, []);
 
-  // Auto-run simulation after scenario loads to populate routes for map animation
-  useEffect(() => {
-    if (!scenario || simulation) return;
-    void (async () => {
-      setBusy(true);
-      try {
-        const sim = await runSimulation();
-        setSimulation(sim);
-        if (sim.routes.length > 0) {
-          const delayed = sim.routes.find((r) => r.route_status === "detoured_or_delayed");
-          setActiveRoute(delayed ?? sim.routes[0]);
-        }
-      } finally {
-        setBusy(false);
-      }
-    })();
-  }, [scenario, simulation]);
-
-  // Compute one distinct animation route per rescue team so teams spread across the map
+  // ONLY OR-Tools Allocation dispatches and animates teams to their assigned incidents.
+  // Simulate Routes evaluates road reachability & travel-time detours without dispatching teams.
   const animationRoutes: AnimationRoute[] = useMemo(() => {
+    if (!scenario || !allocation) return [];
     const routes: AnimationRoute[] = [];
     const assignedTeams = new Set<string>();
-    const coveredIncidents = new Set<string>();
 
-    // 1. Honor the currently highlighted route first if selected
-    if (activeRoute && activeRoute.reachable && activeRoute.path_coords.length >= 2) {
+    for (const a of allocation.optimised.assignments) {
+      if (assignedTeams.has(a.team_id) || a.path_coords.length < 2) continue;
       routes.push({
-        teamId: activeRoute.team_id,
-        teamName: activeRoute.team_name,
-        incidentId: activeRoute.incident_id,
-        incidentLabel: activeRoute.incident_label,
-        pathCoords: activeRoute.path_coords as [number, number][],
-        color: activeRoute.route_status === "detoured_or_delayed" ? "#facc15" : "#22c55e",
-        type: "simulation",
-        travelTimeSec: activeRoute.current_travel_time_sec ?? activeRoute.baseline_travel_time_sec ?? 120,
+        teamId: a.team_id,
+        teamName: a.team_name,
+        incidentId: a.incident_id,
+        incidentLabel: a.incident_label,
+        pathCoords: a.path_coords as [number, number][],
+        color: "#a855f7",
+        type: "allocation",
+        travelTimeSec: a.travel_time_sec || 120,
       });
-      assignedTeams.add(activeRoute.team_id);
-      coveredIncidents.add(activeRoute.incident_id);
+      assignedTeams.add(a.team_id);
     }
-
-    // 2. Use optimised allocation assignments for teams (one route per team)
-    if (allocation) {
-      for (const a of allocation.optimised.assignments) {
-        if (assignedTeams.has(a.team_id) || a.path_coords.length < 2) continue;
-        routes.push({
-          teamId: a.team_id,
-          teamName: a.team_name,
-          incidentId: a.incident_id,
-          incidentLabel: a.incident_label,
-          pathCoords: a.path_coords as [number, number][],
-          color: "#a855f7",
-          type: "allocation",
-          travelTimeSec: a.travel_time_sec || 120,
-        });
-        assignedTeams.add(a.team_id);
-        coveredIncidents.add(a.incident_id);
-      }
-    }
-
-    // 3. Assign remaining teams from simulation routes, preferring uncovered incidents
-    if (simulation) {
-      const byTeam = new Map<string, typeof simulation.routes>();
-      for (const r of simulation.routes) {
-        if (!r.reachable || r.path_coords.length < 2 || assignedTeams.has(r.team_id)) continue;
-        const list = byTeam.get(r.team_id) ?? [];
-        list.push(r);
-        byTeam.set(r.team_id, list);
-      }
-
-      for (const [teamId, teamRoutes] of byTeam.entries()) {
-        const sorted = [...teamRoutes].sort(
-          (a, b) =>
-            (a.current_travel_time_sec ?? Number.MAX_SAFE_INTEGER) -
-            (b.current_travel_time_sec ?? Number.MAX_SAFE_INTEGER)
-        );
-        const chosen = sorted.find((r) => !coveredIncidents.has(r.incident_id)) ?? sorted[0];
-        if (!chosen) continue;
-
-        routes.push({
-          teamId: chosen.team_id,
-          teamName: chosen.team_name,
-          incidentId: chosen.incident_id,
-          incidentLabel: chosen.incident_label,
-          pathCoords: chosen.path_coords as [number, number][],
-          color: chosen.route_status === "detoured_or_delayed" ? "#facc15" : "#22c55e",
-          type: "simulation",
-          travelTimeSec: chosen.current_travel_time_sec ?? chosen.baseline_travel_time_sec ?? 120,
-        });
-        assignedTeams.add(teamId);
-        coveredIncidents.add(chosen.incident_id);
-      }
-    }
-
     return routes;
-  }, [simulation, allocation, activeRoute]);
+  }, [scenario, allocation]);
+
+  // Representative simulated routes per incident when Simulation is run (for reachability/detour visualization)
+  const simulationPreviewRoutes: RouteComparison[] = useMemo(() => {
+    if (!simulation || allocation) return [];
+    const bestByIncident = new Map<string, RouteComparison>();
+    for (const r of simulation.routes) {
+      if (!r.reachable || r.path_coords.length < 2) continue;
+      const existing = bestByIncident.get(r.incident_id);
+      if (
+        !existing ||
+        (r.current_travel_time_sec ?? Infinity) < (existing.current_travel_time_sec ?? Infinity)
+      ) {
+        bestByIncident.set(r.incident_id, r);
+      }
+    }
+    return Array.from(bestByIncident.values());
+  }, [simulation, allocation]);
 
   async function handleReset() {
     setBusy(true);
@@ -227,6 +175,7 @@ export default function App() {
       setActiveRoute(null);
       setGaps(null);
       setAllocation(null);
+      setTeamMotionStates({});
       setPickingLocationFor(null);
       setPickedDraftCoords(null);
     } finally {
@@ -284,9 +233,11 @@ export default function App() {
     try {
       const sim = await runSimulation();
       setSimulation(sim);
+      setAllocation(null);
+      setTeamMotionStates({});
       if (sim.routes.length > 0) {
         const delayed = sim.routes.find((r) => r.route_status === "detoured_or_delayed");
-        setActiveRoute(delayed ?? sim.routes[0]);
+        setActiveRoute(delayed ?? null);
       }
     } finally {
       setBusy(false);
@@ -308,6 +259,12 @@ export default function App() {
     try {
       const res = await runAllocation();
       setAllocation(res);
+      setActiveRoute(null);
+      const initialStates: Record<string, "en_route" | "arrived"> = {};
+      for (const a of res.optimised.assignments) {
+        initialStates[a.team_id] = "en_route";
+      }
+      setTeamMotionStates(initialStates);
     } finally {
       setBusy(false);
     }
@@ -404,6 +361,11 @@ export default function App() {
               layers={layers}
               onToggleLayer={(key) => setLayers((prev) => ({ ...prev, [key]: !prev[key] }))}
               animationRoutes={animationRoutes}
+              simulationPreviewRoutes={simulationPreviewRoutes}
+              teamMotionStates={teamMotionStates}
+              onTeamArrived={(teamId) =>
+                setTeamMotionStates((prev) => ({ ...prev, [teamId]: "arrived" }))
+              }
               onNavigate={handleSelectWorkspace}
               onSelectUrgencyFilter={(u) => setUrgencyFilter(u)}
               onRunSimulation={handleRunSimulation}
@@ -488,6 +450,10 @@ export default function App() {
               onToggleLayer={(key) => setLayers((prev) => ({ ...prev, [key]: !prev[key] }))}
               busy={busy}
               animationRoutes={animationRoutes}
+              simulationPreviewRoutes={simulationPreviewRoutes}
+              onTeamArrived={(teamId) =>
+                setTeamMotionStates((prev) => ({ ...prev, [teamId]: "arrived" }))
+              }
             />
           )}
         </main>

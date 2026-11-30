@@ -53,6 +53,8 @@ interface MapWorkspaceProps {
   onToggleLayer: (layerKey: keyof MapWorkspaceProps["layers"]) => void;
   busy: boolean;
   animationRoutes: AnimationRoute[];
+  simulationPreviewRoutes?: RouteComparison[];
+  onTeamArrived?: (teamId: string) => void;
 }
 
 const LAYER_ITEMS: {
@@ -90,6 +92,8 @@ export default function MapWorkspace({
   onToggleLayer,
   busy,
   animationRoutes,
+  simulationPreviewRoutes = [],
+  onTeamArrived,
 }: MapWorkspaceProps) {
   const isPicking = pickingLocationFor !== null;
 
@@ -342,6 +346,8 @@ export default function MapWorkspace({
           onPickLocation={onMapPickLocation}
           layers={layers}
           animationRoutes={animationRoutes}
+          simulationPreviewRoutes={simulationPreviewRoutes}
+          onTeamArrived={onTeamArrived}
         />
       </div>
     </div>

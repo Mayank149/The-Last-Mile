@@ -30,10 +30,12 @@ interface RouteGeometry {
 }
 
 interface AnimatedRouteEntry {
+  teamId: string;
   geom: RouteGeometry;
   travelTimeSec: number;
   marker: L.Marker | null;
   trail: L.Polyline | null;
+  arrived: boolean;
 }
 
 interface MapViewProps {
@@ -59,6 +61,8 @@ interface MapViewProps {
     routes: boolean;
   };
   animationRoutes: AnimationRoute[];
+  simulationPreviewRoutes?: RouteComparison[];
+  onTeamArrived?: (teamId: string) => void;
 }
 
 const URGENCY_COLORS: Record<string, string> = {
@@ -67,6 +71,44 @@ const URGENCY_COLORS: Record<string, string> = {
   medium: "#eab308",
   low: "#22c55e",
 };
+
+function getTeamVehicleSpec(teamName: string, capabilities: string[] = []): {
+  svg: string;
+  color: string;
+  vehicleLabel: string;
+} {
+  const lowerName = teamName.toLowerCase();
+  if (capabilities.includes("boat_rescue") || lowerName.includes("boat") || lowerName.includes("swift-water")) {
+    // Rescue Raft / Boat SVG
+    return {
+      vehicleLabel: "Rescue Raft",
+      color: "#0284c7",
+      svg: `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 16c2 2 4 2 6 0s4-2 6 0 4 2 6 0"/><path d="M4 13l2-6h12l2 6"/><path d="M9 7V4m6 3V4"/><line x1="7" y1="10" x2="17" y2="10"/></svg>`,
+    };
+  }
+  if (capabilities.includes("medical_aid") && !capabilities.includes("evacuation")) {
+    // Ambulance SVG (with medical cross)
+    return {
+      vehicleLabel: "Ambulance",
+      color: "#e11d48",
+      svg: `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="14" height="10" rx="2"/><path d="M16 9h4l2 3v4h-6V9z"/><circle cx="6.5" cy="17.5" r="1.5"/><circle cx="18.5" cy="17.5" r="1.5"/><path d="M9 9v4M7 11h4"/></svg>`,
+    };
+  }
+  if (capabilities.includes("food_water") || capabilities.includes("shelter") || lowerName.includes("relief")) {
+    // Firetruck / Relief Rescue Truck SVG
+    return {
+      vehicleLabel: "Rescue Truck",
+      color: "#ea580c",
+      svg: `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 15h14V7H2v8z"/><path d="M16 10h4l2 3v2h-6v-5z"/><line x1="4" y1="4" x2="14" y2="4"/><circle cx="6" cy="17" r="1.7"/><circle cx="18" cy="17" r="1.7"/></svg>`,
+    };
+  }
+  // Rapid Assessment / Recon Vehicle
+  return {
+    vehicleLabel: "Recon Unit",
+    color: "#3b82f6",
+    svg: `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 11l2-5h10l2 5"/><rect x="3" y="11" width="18" height="6" rx="2"/><circle cx="7" cy="17" r="1.5"/><circle cx="17" cy="17" r="1.5"/></svg>`,
+  };
+}
 
 export default function MapView({
   bbox,
@@ -84,6 +126,8 @@ export default function MapView({
   onPickLocation,
   layers,
   animationRoutes,
+  simulationPreviewRoutes = [],
+  onTeamArrived,
 }: MapViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -91,6 +135,8 @@ export default function MapView({
   const animMarkersRef = useRef<Map<string, AnimatedRouteEntry>>(new Map());
   const animLayerRef = useRef<L.LayerGroup | null>(null);
   const progressRef = useRef<number>(0);
+  const onTeamArrivedRef = useRef(onTeamArrived);
+  onTeamArrivedRef.current = onTeamArrived;
   const layerGroupsRef = useRef<{
     zones: L.LayerGroup;
     roads: L.LayerGroup;
@@ -214,11 +260,40 @@ export default function MapView({
     };
   }, [pickingLocation, onPickLocation]);
 
-  // Zones layer: cleared to prevent multiple inner boxes (retaining only the 1 outside blue boundary box)
+  // Zones layer: render gap-scored zone overlays after Analyze Gaps is run
   useEffect(() => {
     const groups = layerGroupsRef.current;
     if (!groups) return;
     groups.zones.clearLayers();
+    if (!layers.zones || zoneGaps.length === 0) return;
+
+    const gapById = new Map(zoneGaps.map((g) => [g.id, g]));
+    for (const zone of zones) {
+      const gap = gapById.get(zone.id);
+      if (!gap) continue;
+      const fillColor =
+        gap.gap_level === "high"
+          ? "#ef4444"
+          : gap.gap_level === "moderate"
+          ? "#f59e0b"
+          : "#38bdf8";
+      const fillOpacity =
+        gap.gap_level === "high" ? 0.2 : gap.gap_level === "moderate" ? 0.12 : 0.05;
+
+      L.polygon(zone.polygon, {
+        color: fillColor,
+        weight: 1.5,
+        dashArray: "4 4",
+        fillColor,
+        fillOpacity,
+      })
+        .bindPopup(
+          `<strong>${zone.name}</strong><br/>` +
+            `Gap Score: <strong>${gap.gap_score}</strong> (${gap.gap_level.toUpperCase()})<br/>` +
+            `<small>${gap.contributing_factors.join("<br/>")}</small>`
+        )
+        .addTo(groups.zones);
+    }
   }, [zones, zoneGaps, layers.zones]);
 
   // Render Roads
@@ -261,12 +336,27 @@ export default function MapView({
     }
   }, [roads, layers.roads, selectedRoadId, onSelectRoad]);
 
-  // Render Active Simulated Route & Allocation Assignment Routes
+  // Render Active Simulated Route, Simulation Reachability Preview, & Allocation Assignment Routes
   useEffect(() => {
     const groups = layerGroupsRef.current;
     if (!groups) return;
     groups.routes.clearLayers();
     if (!layers.routes) return;
+
+    for (const r of simulationPreviewRoutes) {
+      if (!r.reachable || r.path_coords.length === 0) continue;
+      L.polyline(r.path_coords, {
+        color: r.route_status === "detoured_or_delayed" ? "#facc15" : "#22c55e",
+        weight: 5,
+        opacity: 0.92,
+      })
+        .bindPopup(
+          `<strong>Sim Reachability: ${r.team_name} → ${r.incident_id.toUpperCase()}</strong><br/>` +
+            `Modelled: ${r.current_travel_time_sec}s (Baseline: ${r.baseline_travel_time_sec}s)<br/>` +
+            `<small>${r.note}</small>`
+        )
+        .addTo(groups.routes);
+    }
 
     for (const a of allocationAssignments) {
       if (a.path_coords.length === 0) continue;
@@ -295,7 +385,7 @@ export default function MapView({
         )
         .addTo(groups.routes);
     }
-  }, [activeRoute, allocationAssignments, layers.routes]);
+  }, [activeRoute, allocationAssignments, simulationPreviewRoutes, layers.routes]);
 
   // Render Shelters
   useEffect(() => {
@@ -319,7 +409,7 @@ export default function MapView({
     }
   }, [shelters, layers.shelters]);
 
-  // Render static markers for teams not currently animating
+  // Render static/base markers for all teams not currently animating (including BUSY teams like Echo)
   useEffect(() => {
     const groups = layerGroupsRef.current;
     if (!groups) return;
@@ -330,38 +420,84 @@ export default function MapView({
 
     for (const team of teams) {
       if (animatingTeamIds.has(team.id)) continue;
-      L.circleMarker([team.coordinates.lat, team.coordinates.lon], {
-        radius: 7,
-        color: "#eff6ff",
-        weight: 2,
-        fillColor: team.availability === "available" ? "#3b82f6" : "#64748b",
-        fillOpacity: 0.95,
+      const isAvailable = team.availability === "available";
+      const spec = getTeamVehicleSpec(team.name, team.capabilities);
+      const color = isAvailable ? spec.color : "#64748b";
+      const shortName = team.name.split(" ")[0].toUpperCase();
+      const labelText = isAvailable ? shortName : `${shortName} · BUSY`;
+
+      const icon = L.divIcon({
+        className: "rescue-team-static-icon",
+        html: `<div class="motion-marker-outer ${isAvailable ? "" : "motion-marker-busy"}" style="--team-color: ${color}">
+          <div class="motion-marker-dot motion-marker-dot--vehicle">${spec.svg}</div>
+          <div class="motion-marker-label">${labelText}</div>
+        </div>`,
+        iconSize: [78, 40],
+        iconAnchor: [39, 13],
+      });
+
+      L.marker([team.coordinates.lat, team.coordinates.lon], {
+        icon,
+        zIndexOffset: isAvailable ? 500 : 450,
       })
         .bindPopup(
-          `<strong>${team.name}</strong><br/>` +
-            `Status: ${team.availability} | Capacity: ${team.capacity}<br/>` +
+          `<strong>${team.name}</strong> (${spec.vehicleLabel})<br/>` +
+            `Status: <strong>${team.availability.toUpperCase()}</strong> | Capacity: ${team.capacity}<br/>` +
             `Capabilities: ${team.capabilities.join(", ")}`
         )
         .addTo(groups.teams);
     }
   }, [teams, layers.teams, animationRoutes]);
 
-  // Render Incidents
+  // Render Distinguished Severity-Coded Incident Beacons
   useEffect(() => {
     const groups = layerGroupsRef.current;
     if (!groups) return;
     groups.incidents.clearLayers();
     if (!layers.incidents) return;
 
+    const getBeaconSvg = (urgency: string) => {
+      if (urgency === "critical") {
+        return `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="white" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>`;
+      }
+      if (urgency === "high") {
+        return `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="white" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>`;
+      }
+      if (urgency === "medium") {
+        return `<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="#0f172a" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>`;
+      }
+      return `<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="white" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/></svg>`;
+    };
+
     for (const inc of incidents) {
       if (!inc.coordinates) continue;
       const color = URGENCY_COLORS[inc.urgency] ?? "#ef4444";
-      L.circleMarker([inc.coordinates.lat, inc.coordinates.lon], {
-        radius: 8,
-        color: "#ffffff",
-        weight: 2,
-        fillColor: color,
-        fillOpacity: 0.95,
+      const badgeText =
+        inc.urgency === "critical"
+          ? "CRIT"
+          : inc.urgency === "high"
+          ? "HIGH"
+          : inc.urgency === "medium"
+          ? "MED"
+          : "LOW";
+      const unverifiedCls =
+        inc.verification !== "verified" ? " incident-beacon--unverified" : "";
+
+      const icon = L.divIcon({
+        className: "incident-beacon-wrapper",
+        html: `<div class="incident-beacon incident-beacon--${inc.urgency}${unverifiedCls}" style="--inc-color: ${color}">
+          <div class="incident-beacon-ring"></div>
+          <div class="incident-beacon-ring-secondary"></div>
+          <div class="incident-beacon-core">${getBeaconSvg(inc.urgency)}</div>
+          <div class="incident-beacon-tag">${inc.id.toUpperCase()} · ${badgeText}</div>
+        </div>`,
+        iconSize: [72, 46],
+        iconAnchor: [36, 18],
+      });
+
+      L.marker([inc.coordinates.lat, inc.coordinates.lon], {
+        icon,
+        zIndexOffset: inc.urgency === "critical" ? 800 : inc.urgency === "high" ? 700 : 600,
       })
         .bindPopup(
           `<strong>${inc.id.toUpperCase()} (${inc.urgency.toUpperCase()})</strong><br/>` +
@@ -436,19 +572,18 @@ export default function MapView({
     []
   );
 
-  // Create the compact team icon for animation markers
-  const createTeamIcon = useCallback((color: string, teamLabel: string) => {
+  // Create the vehicle-specific team icon for animation markers (Raft, Ambulance, Truck, Recon)
+  const createTeamIcon = useCallback((teamName: string, capabilities: string[], teamLabel: string) => {
+    const spec = getTeamVehicleSpec(teamName, capabilities);
     return L.divIcon({
       className: "rescue-team-motion-icon",
-      html: `<div class="motion-marker-outer" style="--team-color: ${color}">
+      html: `<div class="motion-marker-outer" style="--team-color: ${spec.color}">
         <div class="motion-marker-ping"></div>
-        <div class="motion-marker-dot">
-          <svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="white" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-        </div>
+        <div class="motion-marker-dot motion-marker-dot--vehicle">${spec.svg}</div>
         <div class="motion-marker-label">${teamLabel}</div>
       </div>`,
-      iconSize: [48, 34],
-      iconAnchor: [24, 9],
+      iconSize: [68, 40],
+      iconAnchor: [34, 13],
     });
   }, []);
 
@@ -461,6 +596,19 @@ export default function MapView({
         const { pos, trailCoords } = evaluateRouteAtFraction(entry.geom, routeFraction);
         if (entry.marker) {
           entry.marker.setLatLng(pos);
+          if (routeFraction >= 1 && !entry.arrived) {
+            entry.arrived = true;
+            onTeamArrivedRef.current?.(entry.teamId);
+            const el = entry.marker.getElement();
+            if (el) {
+              const outer = el.querySelector(".motion-marker-outer");
+              outer?.classList.add("motion-marker-arrived");
+              const lbl = el.querySelector(".motion-marker-label");
+              if (lbl && lbl.textContent && !lbl.textContent.includes("✓")) {
+                lbl.textContent = `${lbl.textContent} ✓`;
+              }
+            }
+          }
         }
         if (entry.trail) {
           entry.trail.setLatLngs(trailCoords);
@@ -512,7 +660,8 @@ export default function MapView({
 
       let marker: L.Marker | null = null;
       if (layers.teams) {
-        const icon = createTeamIcon(route.color, shortName);
+        const teamObj = teams.find((t) => t.id === route.teamId);
+        const icon = createTeamIcon(route.teamName, teamObj?.capabilities ?? [], shortName);
         marker = L.marker([startPos[0], startPos[1]], {
           icon,
           zIndexOffset: 1000,
@@ -529,16 +678,19 @@ export default function MapView({
       }
 
       animMarkersRef.current.set(`${route.teamId}-${route.incidentId}-${route.type}`, {
+        teamId: route.teamId,
         geom,
         travelTimeSec: route.travelTimeSec || 120,
         marker,
         trail,
+        arrived: false,
       });
     }
 
     applyProgressToMarkers(progressRef.current, maxDurationSec);
   }, [
     animationRoutes,
+    teams,
     layers.teams,
     layers.routes,
     buildRouteGeometry,
@@ -546,7 +698,7 @@ export default function MapView({
     applyProgressToMarkers,
   ]);
 
-  // Animation loop: smoothly advance in 1:1 real-time pace based on modelled travelTimeSec
+  // Animation loop: smoothly dispatch teams along assigned road routes and arrive on scene (no looping teleport)
   useEffect(() => {
     if (animationRoutes.length === 0) {
       progressRef.current = 0;
@@ -562,7 +714,8 @@ export default function MapView({
       (max, r) => Math.max(max, r.travelTimeSec || 120),
       60
     );
-    const totalDurationMs = maxDurationSec * 1000;
+    // Scale playback to a relaxed ~28s visual window while preserving relative travel-time ratios
+    const playbackDurationMs = 28000;
     applyProgressToMarkers(0, maxDurationSec);
 
     let lastTime: number | null = null;
@@ -570,13 +723,14 @@ export default function MapView({
     const tick = (now: number) => {
       if (lastTime !== null) {
         const dt = now - lastTime;
-        const increment = dt / totalDurationMs;
-        let next = progressRef.current + increment;
-        if (next >= 1) {
-          next = 0;
-        }
+        const increment = dt / playbackDurationMs;
+        const next = Math.min(progressRef.current + increment, 1);
         progressRef.current = next;
         applyProgressToMarkers(next, maxDurationSec);
+        if (next >= 1) {
+          animFrameRef.current = null;
+          return;
+        }
       }
       lastTime = now;
       animFrameRef.current = requestAnimationFrame(tick);
@@ -671,7 +825,16 @@ export default function MapView({
       <div className="map-legend">
         <strong>Map Legend (Synthetic Overlay)</strong>
         <div className="legend-item">
-          <span className="dot" style={{ background: "#ef4444" }} /> Critical / High Incident
+          <span className="dot dot-animated" style={{ background: "#ef4444" }} /> Critical Incident
+        </div>
+        <div className="legend-item">
+          <span className="dot dot-animated" style={{ background: "#f97316" }} /> High Incident
+        </div>
+        <div className="legend-item">
+          <span className="dot" style={{ background: "#eab308" }} /> Medium Incident
+        </div>
+        <div className="legend-item">
+          <span className="dot" style={{ background: "#22c55e" }} /> Low Incident
         </div>
         <div className="legend-item">
           <span className="dot" style={{ background: "#3b82f6" }} /> Rescue Team

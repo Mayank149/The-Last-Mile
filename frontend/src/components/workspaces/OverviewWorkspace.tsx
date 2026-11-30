@@ -1,4 +1,3 @@
-import { useMemo, useState } from "react";
 import type { CSSProperties } from "react";
 import {
   AlertTriangle,
@@ -19,6 +18,7 @@ import {
 } from "lucide-react";
 import MapView from "../MapView";
 import type { AnimationRoute } from "../MapView";
+import InfoButton from "../InfoButton";
 import type {
   AllocationResponse,
   CoverageGapsResponse,
@@ -52,6 +52,9 @@ interface OverviewWorkspaceProps {
   };
   onToggleLayer: (layerKey: keyof OverviewWorkspaceProps["layers"]) => void;
   animationRoutes: AnimationRoute[];
+  simulationPreviewRoutes: RouteComparison[];
+  teamMotionStates: Record<string, "en_route" | "arrived">;
+  onTeamArrived: (teamId: string) => void;
   onNavigate: (workspace: WorkspaceId) => void;
   onSelectUrgencyFilter: (urgency: UrgencyLevel | "all") => void;
   onRunSimulation: () => void;
@@ -142,6 +145,9 @@ export default function OverviewWorkspace({
   layers,
   onToggleLayer,
   animationRoutes,
+  simulationPreviewRoutes,
+  teamMotionStates,
+  onTeamArrived,
   onNavigate,
   onSelectUrgencyFilter,
   onRunSimulation,
@@ -150,7 +156,6 @@ export default function OverviewWorkspace({
   busy,
 }: OverviewWorkspaceProps) {
   const { metadata, teams, shelters, incidents, zones } = scenario;
-  const [bottomChartTab, setBottomChartTab] = useState<"routes" | "teams" | "incidents">("routes");
 
   const verifiedCount = incidents.filter((i) => i.verification === "verified").length;
   const unverifiedCount = incidents.length - verifiedCount;
@@ -187,81 +192,6 @@ export default function OverviewWorkspace({
     simulation && totalSimPairs > 0
       ? Math.round((simulation.reachable_pairs / totalSimPairs) * 100)
       : 0;
-
-  // Area chart points for Bottom Card 2 (route travel times or team capacities)
-  const routeChartPoints = useMemo(() => {
-    if (bottomChartTab === "routes" && simulation && simulation.routes.length > 0) {
-      return simulation.routes
-        .filter((r) => r.reachable && r.current_travel_time_sec !== null)
-        .slice(0, 10)
-        .map((r) => ({
-          label: `${r.team_name.split(" ")[0]}→${r.incident_id.toUpperCase()}`,
-          value: r.current_travel_time_sec ?? 0,
-        }));
-    }
-    if (bottomChartTab === "teams") {
-      return teams.map((t) => ({
-        label: t.name.split(" ")[0],
-        value: t.capacity,
-      }));
-    }
-    return incidents.slice(0, 8).map((inc) => ({
-      label: inc.id.toUpperCase(),
-      value: inc.priority_score,
-    }));
-  }, [bottomChartTab, simulation, teams, incidents]);
-
-  const areaPathData = useMemo(() => {
-    const w = 260;
-    const h = 72;
-    if (routeChartPoints.length === 0) {
-      return { line: "", area: "", dots: [] as { x: number; y: number }[], maxVal: 0 };
-    }
-    const maxVal = Math.max(...routeChartPoints.map((p) => p.value), 1);
-    const step = routeChartPoints.length > 1 ? w / (routeChartPoints.length - 1) : w;
-    const coords = routeChartPoints.map((p, idx) => ({
-      x: routeChartPoints.length > 1 ? idx * step : w / 2,
-      y: h - 8 - (p.value / maxVal) * (h - 18),
-    }));
-    const line = coords.map((c, i) => `${i === 0 ? "M" : "L"} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`).join(" ");
-    const area = `${line} L ${coords[coords.length - 1].x.toFixed(1)} ${h} L ${coords[0].x.toFixed(1)} ${h} Z`;
-    return { line, area, dots: coords, maxVal };
-  }, [routeChartPoints]);
-
-  // Zone Gap / Priority area chart for Bottom Card 4
-  const gapChartSeries = useMemo(() => {
-    if (gaps && gaps.zones.length > 0) {
-      return gaps.zones.map((z) => ({
-        label: z.name.split(":")[0],
-        value: z.gap_score,
-        level: z.gap_level,
-      }));
-    }
-    return zones.map((z) => ({
-      label: z.name.split(":")[0],
-      value: z.baseline_reporting_count,
-      level: "low" as const,
-    }));
-  }, [gaps, zones]);
-
-  const gapAreaPath = useMemo(() => {
-    const w = 260;
-    const h = 72;
-    if (gapChartSeries.length === 0) {
-      return { line: "", area: "", dots: [] as { x: number; y: number; label: string; value: number }[] };
-    }
-    const maxVal = Math.max(...gapChartSeries.map((g) => g.value), 1);
-    const step = gapChartSeries.length > 1 ? w / (gapChartSeries.length - 1) : w;
-    const coords = gapChartSeries.map((g, idx) => ({
-      x: gapChartSeries.length > 1 ? idx * step : w / 2,
-      y: h - 10 - (g.value / maxVal) * (h - 20),
-      label: g.label,
-      value: g.value,
-    }));
-    const line = coords.map((c, i) => `${i === 0 ? "M" : "L"} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`).join(" ");
-    const area = `${line} L ${coords[coords.length - 1].x.toFixed(1)} ${h} L ${coords[0].x.toFixed(1)} ${h} Z`;
-    return { line, area, dots: coords };
-  }, [gapChartSeries]);
 
   function handleFilterAndNavigate(u: UrgencyLevel | "all") {
     onSelectUrgencyFilter(u);
@@ -422,6 +352,8 @@ export default function OverviewWorkspace({
               onPickLocation={() => {}}
               layers={layers}
               animationRoutes={animationRoutes}
+              simulationPreviewRoutes={simulationPreviewRoutes}
+              onTeamArrived={onTeamArrived}
             />
           </div>
         </div>
@@ -579,7 +511,19 @@ export default function OverviewWorkspace({
         {/* Bottom Card 1: Route Simulation Health */}
         <div className="cmd-card cockpit-bottom-card">
           <div className="cmd-card-header">
-            <span className="cmd-card-title">Route Simulation</span>
+            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              <span className="cmd-card-title">Route Simulation</span>
+              <InfoButton
+                title="Route Simulation (Network Reachability)"
+                summary="Evaluates shortest-path travel times across all team-to-incident pairs on the current road graph and compares them against the undisrupted baseline."
+                steps={[
+                  "Click any road on the map and mark it Degraded (3x) or Blocked.",
+                  "Click 'Simulate' to recalculate travel-time delays, detours, and unreachable pairs.",
+                  "Note: Simulation tests the road network without dispatching teams.",
+                ]}
+                note="Travel times are modelled estimates based on OSM road classes, not live traffic."
+              />
+            </div>
             <button
               className="btn btn-xs btn-primary"
               onClick={onRunSimulation}
@@ -616,71 +560,85 @@ export default function OverviewWorkspace({
           ) : (
             <div className="bottom-empty">
               <Radio size={18} className="text-muted" />
-              <span>Simulation initializing...</span>
+              <span>Ready — click Simulate to test road reachability</span>
             </div>
           )}
         </div>
 
-        {/* Bottom Card 2: Travel Time / Fleet Area Chart + Switcher Tabs */}
+        {/* Bottom Card 2: Live 5-Team Rescue Fleet Status */}
         <div className="cmd-card cockpit-bottom-card">
           <div className="cmd-card-header">
-            <span className="cmd-card-title">Telemetry Profile</span>
+            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              <span className="cmd-card-title">Rescue Fleet ({teams.length})</span>
+              <InfoButton
+                title="Live Rescue Fleet Status"
+                summary="Shows real-time availability and dispatch state for all 5 rescue units (Rafts, Ambulance, Rescue Truck, Recon Unit)."
+                steps={[
+                  "Alpha & Charlie are Rescue Rafts; Bravo is an Ambulance; Delta is a Rescue Truck.",
+                  "Echo is currently BUSY on another task and is excluded from automated OR-Tools dispatch.",
+                  "When you run Dispatch (OR-Tools), assigned units transition from AT BASE → EN ROUTE → ON SCENE ✓.",
+                ]}
+              />
+            </div>
             <button className="cmd-card-link" onClick={() => onNavigate("operations")}>
-              Details <ArrowUpRight size={13} />
+              Fleet <ArrowUpRight size={13} />
             </button>
           </div>
-          <div className="tactical-area-wrap">
-            <svg viewBox="0 0 260 72" className="tactical-area-svg" preserveAspectRatio="none">
-              <defs>
-                <linearGradient id="cmdAreaGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#0ea5e9" stopOpacity="0.55" />
-                  <stop offset="100%" stopColor="#0ea5e9" stopOpacity="0.02" />
-                </linearGradient>
-              </defs>
-              {areaPathData.area && <path d={areaPathData.area} fill="url(#cmdAreaGrad)" />}
-              {areaPathData.line && (
-                <path
-                  d={areaPathData.line}
-                  fill="none"
-                  stroke="#38bdf8"
-                  strokeWidth="2"
-                  style={{ filter: "drop-shadow(0 0 4px rgba(56,189,248,0.6))" }}
-                />
-              )}
-              {areaPathData.dots.map((d, idx) => (
-                <circle key={idx} cx={d.x} cy={d.y} r="2.6" fill="#e0f2fe" />
-              ))}
-            </svg>
-          </div>
-          <div className="bottom-pill-tabs">
-            <button
-              type="button"
-              className={`bottom-pill-tab ${bottomChartTab === "routes" ? "active" : ""}`}
-              onClick={() => setBottomChartTab("routes")}
-            >
-              Route ETAs
-            </button>
-            <button
-              type="button"
-              className={`bottom-pill-tab ${bottomChartTab === "teams" ? "active" : ""}`}
-              onClick={() => setBottomChartTab("teams")}
-            >
-              Fleet Cap.
-            </button>
-            <button
-              type="button"
-              className={`bottom-pill-tab ${bottomChartTab === "incidents" ? "active" : ""}`}
-              onClick={() => setBottomChartTab("incidents")}
-            >
-              Priorities
-            </button>
+          <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+            {teams.map((t) => {
+              const assigned = allocation?.optimised.assignments.find((a) => a.team_id === t.id);
+              const motion = teamMotionStates[t.id];
+              let statusLabel = "AT BASE";
+              let badgeCls = "badge-ok";
+              if (t.availability !== "available") {
+                statusLabel = t.availability.toUpperCase();
+                badgeCls = "badge-warn";
+              } else if (assigned) {
+                statusLabel =
+                  motion === "arrived"
+                    ? `ON SCENE ✓ (${assigned.incident_id.toUpperCase()})`
+                    : `EN ROUTE → ${assigned.incident_id.toUpperCase()}`;
+                badgeCls = motion === "arrived" ? "badge-ok" : "badge-critical";
+              }
+              return (
+                <div
+                  key={t.id}
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    fontSize: 11,
+                    gap: 6,
+                  }}
+                >
+                  <span style={{ color: "#e2e8f0", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                    {t.name.split(" ")[0]} ({t.capacity} cap)
+                  </span>
+                  <span className={`badge ${badgeCls}`} style={{ fontSize: 9, flexShrink: 0 }}>
+                    {statusLabel}
+                  </span>
+                </div>
+              );
+            })}
           </div>
         </div>
 
         {/* Bottom Card 3: OR-Tools Allocation & Team Resources */}
         <div className="cmd-card cockpit-bottom-card">
           <div className="cmd-card-header">
-            <span className="cmd-card-title">OR-Tools Allocation (FR-05)</span>
+            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              <span className="cmd-card-title">OR-Tools Dispatch</span>
+              <InfoButton
+                title="OR-Tools Resource Allocation & Dispatch"
+                summary="Uses Google OR-Tools (MILP) to compute the globally optimal assignment of available rescue vehicles (Rafts, Ambulances, Rescue Trucks) to verified incidents."
+                steps={[
+                  "Enforces team availability (Echo is BUSY and stays at base), required capabilities, and capacity limits.",
+                  "Excludes unverified incidents (like INC-106) until an operator pins their location.",
+                  "Click 'Dispatch (OR-Tools)' to run the solver and watch assigned vehicles travel along real roads to their incidents.",
+                ]}
+                note="Recommendations require human coordinator approval; no autonomous dispatch is performed."
+              />
+            </div>
             <button
               className="cmd-card-link"
               onClick={() => onNavigate("coverage-allocation")}
@@ -692,7 +650,7 @@ export default function OverviewWorkspace({
           <div className="bottom-alloc-body">
             <div className="alloc-bar-group">
               <div className="alloc-bar-row">
-                <span>Responder Fleet</span>
+                <span>Available Fleet</span>
                 <strong>
                   {availableTeams.length}/{teams.length} ({totalTeamCapacity} cap)
                 </strong>
@@ -725,15 +683,15 @@ export default function OverviewWorkspace({
             ) : (
               <div className="bottom-cta-row">
                 <span className="text-muted text-xs">
-                  MILP optimization compares routes vs greedy baseline.
+                  Assigns rafts, ambulances &amp; trucks to verified incidents.
                 </span>
                 <button
-                  className="btn btn-xs btn-secondary"
+                  className="btn btn-xs btn-primary"
                   onClick={onRunAllocation}
                   disabled={busy}
                 >
                   <Cpu size={11} />
-                  <span>Run OR-Tools</span>
+                  <span>Dispatch (OR-Tools)</span>
                 </button>
               </div>
             )}
@@ -743,7 +701,18 @@ export default function OverviewWorkspace({
         {/* Bottom Card 4: Coverage Gaps (FR-04) */}
         <div className="cmd-card cockpit-bottom-card">
           <div className="cmd-card-header">
-            <span className="cmd-card-title">Coverage Gaps (FR-04)</span>
+            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              <span className="cmd-card-title">Coverage Gaps</span>
+              <InfoButton
+                title="Potential Underserved-Area Detection"
+                summary="Scores each geographic zone using response coverage deficit (35%), road accessibility deficit (30%), reporting uncertainty (20%), and nearby team capacity (15%)."
+                steps={[
+                  "Click 'Analyze' to evaluate all 6 Koramangala & Ejipura zones.",
+                  "Zones with high gap scores are shaded on the map with contributing factors.",
+                ]}
+                note="Sparse reporting increases information uncertainty—it never claims a known number of trapped or unreported people."
+              />
+            </div>
             <button
               className="cmd-card-link"
               onClick={() => onNavigate("coverage-allocation")}
@@ -752,56 +721,40 @@ export default function OverviewWorkspace({
             </button>
           </div>
 
-          <div className="tactical-area-wrap">
-            <svg viewBox="0 0 260 72" className="tactical-area-svg" preserveAspectRatio="none">
-              <defs>
-                <linearGradient id="cmdGapGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor={gaps ? "#f59e0b" : "#38bdf8"} stopOpacity="0.5" />
-                  <stop offset="100%" stopColor={gaps ? "#f59e0b" : "#38bdf8"} stopOpacity="0.02" />
-                </linearGradient>
-              </defs>
-              {gapAreaPath.area && <path d={gapAreaPath.area} fill="url(#cmdGapGrad)" />}
-              {gapAreaPath.line && (
-                <path
-                  d={gapAreaPath.line}
-                  fill="none"
-                  stroke={gaps ? "#fbbf24" : "#38bdf8"}
-                  strokeWidth="2"
-                />
-              )}
-              {gapAreaPath.dots.map((d, idx) => (
-                <circle key={idx} cx={d.x} cy={d.y} r="2.6" fill="#fef3c7" />
-              ))}
-            </svg>
-          </div>
-
           {gaps ? (
-            <div className="gap-chips-compact">
-              {gaps.zones.slice(0, 3).map((z) => (
-                <span
-                  key={z.id}
-                  className={`badge ${
-                    z.gap_level === "high"
-                      ? "badge-critical"
-                      : z.gap_level === "moderate"
-                      ? "badge-warn"
-                      : "badge-ok"
-                  }`}
-                >
-                  {z.name.split(":")[0]}: {z.gap_score}
-                </span>
-              ))}
+            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+              <div className="gap-chips-compact">
+                {gaps.zones.slice(0, 4).map((z) => (
+                  <span
+                    key={z.id}
+                    className={`badge ${
+                      z.gap_level === "high"
+                        ? "badge-critical"
+                        : z.gap_level === "moderate"
+                        ? "badge-warn"
+                        : "badge-ok"
+                    }`}
+                  >
+                    {z.name.split(":")[0]}: {z.gap_score}
+                  </span>
+                ))}
+              </div>
+              <span className="text-muted text-xs">
+                Sparse reporting = uncertainty, not victim count.
+              </span>
             </div>
           ) : (
-            <div className="bottom-cta-row">
-              <span className="text-muted text-xs">{zones.length} zones ready for deficit scoring.</span>
+            <div className="bottom-cta-row" style={{ marginTop: "auto" }}>
+              <span className="text-muted text-xs">
+                {zones.length} zones ready for deficit &amp; uncertainty scoring.
+              </span>
               <button
                 className="btn btn-xs btn-secondary"
                 onClick={onAnalyzeGaps}
                 disabled={busy}
               >
                 <ShieldAlert size={11} />
-                <span>Analyze</span>
+                <span>Analyze Gaps</span>
               </button>
             </div>
           )}

@@ -62,7 +62,10 @@ def _extract_with_gemini(message: str) -> IncidentExtractionResult:
     from google import genai
     from google.genai import types
 
-    client = genai.Client(api_key=settings.gemini_api_key)
+    client = genai.Client(
+        api_key=settings.gemini_api_key,
+        http_options=types.HttpOptions(api_version="v1beta"),
+    )
     prompt = (
         "Extract structured emergency incident fields from the following flood-response report. "
         "Return ONLY valid JSON matching the schema. "
@@ -71,15 +74,27 @@ def _extract_with_gemini(message: str) -> IncidentExtractionResult:
         f"Report: {message}"
     )
 
-    response = client.models.generate_content(
-        model=settings.gemini_model,
-        contents=prompt,
-        config=types.GenerateContentConfig(
-            response_mime_type="application/json",
-            response_schema=_GeminiSchema,
-            temperature=0.1,
-        ),
-    )
+    candidate_models = list(dict.fromkeys([settings.gemini_model, "gemini-3.5-flash-lite"]))
+    response = None
+    last_exc: Exception | None = None
+    for model_name in candidate_models:
+        try:
+            response = client.models.generate_content(
+                model=model_name,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    response_schema=_GeminiSchema,
+                    temperature=0.1,
+                ),
+            )
+            break
+        except Exception as exc:
+            logger.warning("Gemini model %s failed (%s: %s)", model_name, type(exc).__name__, exc)
+            last_exc = exc
+
+    if response is None or not response.text:
+        raise RuntimeError(f"All Gemini models failed: {last_exc}")
 
     parsed = _GeminiSchema.model_validate(json.loads(response.text))
     return IncidentExtractionResult(
