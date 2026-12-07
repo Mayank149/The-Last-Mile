@@ -259,8 +259,6 @@ export default function App() {
         if (candidates.length === 0) return;
 
         const chosenTeam = candidates[Math.floor(Math.random() * candidates.length)];
-        const chosenShelter =
-          availableShelters[Math.floor(Math.random() * availableShelters.length)];
 
         const existingLeg = dispatchLegs.find((l) => l.teamId === chosenTeam.id);
         const atIncident = existingLeg && existingLeg.kind === "incident";
@@ -283,6 +281,19 @@ export default function App() {
             })()
           : chosenTeam.coordinates;
 
+        // Sort available shelters by proximity to the team's current location, then pick the fastest reachable one
+        const sheltersByProximity = [...availableShelters].sort((a, b) => {
+          const da = Math.hypot(
+            a.coordinates.lat - originCoords.lat,
+            a.coordinates.lon - originCoords.lon
+          );
+          const db = Math.hypot(
+            b.coordinates.lat - originCoords.lat,
+            b.coordinates.lon - originCoords.lon
+          );
+          return da - db;
+        });
+
         const returnTarget = atIncident
           ? {
               kind: "incident" as const,
@@ -301,8 +312,19 @@ export default function App() {
             };
 
         try {
-          const routed = await rerouteActiveLeg(originCoords, chosenShelter.coordinates);
-          if (!routed.reachable || routed.path_coords.length < 2 || !routed.travel_time_sec) {
+          let chosenShelter = null as (typeof sheltersByProximity)[number] | null;
+          let routed: Awaited<ReturnType<typeof rerouteActiveLeg>> | null = null;
+
+          for (const candidateShelter of sheltersByProximity) {
+            const res = await rerouteActiveLeg(originCoords, candidateShelter.coordinates);
+            if (res.reachable && res.path_coords.length >= 2 && res.travel_time_sec) {
+              chosenShelter = candidateShelter;
+              routed = res;
+              break;
+            }
+          }
+
+          if (!chosenShelter || !routed || !routed.travel_time_sec) {
             return;
           }
           const shelterNameShort = chosenShelter.name.replace(" (Simulated)", "");
@@ -572,28 +594,94 @@ export default function App() {
     if (!scenario) return;
     const target = scenario.shelters.find((s) => s.id === shelterId);
     if (!target) return;
-    const nextAvail = target.availability === "unavailable" ? "available" : "unavailable";
+    const nextAvail: "available" | "unavailable" =
+      target.availability === "unavailable" ? "available" : "unavailable";
+
+    let nextShelters = scenario.shelters.map((s) =>
+      s.id === shelterId ? { ...s, availability: nextAvail } : s
+    );
     try {
       const updated = await setShelterAvailability(shelterId, nextAvail);
-      setScenario((prev) =>
-        prev
-          ? {
-              ...prev,
-              shelters: prev.shelters.map((s) => (s.id === shelterId ? updated : s)),
-            }
-          : prev
-      );
+      nextShelters = scenario.shelters.map((s) => (s.id === shelterId ? updated : s));
     } catch {
-      setScenario((prev) =>
-        prev
-          ? {
-              ...prev,
-              shelters: prev.shelters.map((s) =>
-                s.id === shelterId ? { ...s, availability: nextAvail } : s
-              ),
+      // Fallback to local state if backend hasn't reloaded
+    }
+    setScenario((prev) => (prev ? { ...prev, shelters: nextShelters } : prev));
+
+    // If a shelter just became unavailable while teams are en route to it,
+    // divert each affected team from its current live position to the nearest available shelter, or back to base/incident.
+    if (nextAvail === "unavailable" && dispatchLegs.length > 0) {
+      const now = Date.now();
+      const states = computeLegDispatchStates(dispatchLegs, now);
+      const remainingAvailShelters = nextShelters.filter((s) => s.availability !== "unavailable");
+
+      const updatedLegs = await Promise.all(
+        dispatchLegs.map(async (leg) => {
+          const isHeadingToTarget =
+            leg.kind === "shelter_run" &&
+            (leg.shelterId === shelterId || leg.incidentId === shelterId);
+          const st = states[`${leg.teamId}::${leg.incidentId}`];
+          if (!isHeadingToTarget || st?.arrived) {
+            return leg;
+          }
+
+          const currPos = evaluateLegPosition(leg, now);
+          const origin = { lat: currPos[0], lon: currPos[1] };
+
+          // 1. Try nearest remaining available & reachable shelter
+          const sortedAlt = [...remainingAvailShelters].sort((a, b) => {
+            const da = Math.hypot(a.coordinates.lat - origin.lat, a.coordinates.lon - origin.lon);
+            const db = Math.hypot(b.coordinates.lat - origin.lat, b.coordinates.lon - origin.lon);
+            return da - db;
+          });
+
+          for (const altShelter of sortedAlt) {
+            const routed = await rerouteActiveLeg(origin, altShelter.coordinates);
+            if (routed.reachable && routed.path_coords.length >= 2 && routed.travel_time_sec) {
+              const altName = altShelter.name.replace(" (Simulated)", "");
+              return {
+                ...leg,
+                incidentId: altShelter.id,
+                shelterId: altShelter.id,
+                incidentLabel:
+                  leg.shelterAction === "drop_off"
+                    ? `Drop Evacuees @ ${altName}`
+                    : `Pickup Supplies @ ${altName}`,
+                pathCoords: routed.path_coords,
+                travelTimeSec: Math.max(routed.travel_time_sec, 60),
+                startedAtMs: now,
+              };
             }
-          : prev
+          }
+
+          // 2. Otherwise return to incident (if came from one) or back to base
+          const teamObj = scenario.teams.find((t) => t.id === leg.teamId);
+          const fallbackTarget = leg.returnTarget ?? {
+            kind: "base" as const,
+            incidentId: "base",
+            incidentLabel: "Base",
+            coords: teamObj?.coordinates ?? origin,
+          };
+          const backRouted = await rerouteActiveLeg(origin, fallbackTarget.coords);
+          if (backRouted.reachable && backRouted.path_coords.length >= 2 && backRouted.travel_time_sec) {
+            return {
+              teamId: leg.teamId,
+              teamName: leg.teamName,
+              incidentId: fallbackTarget.incidentId,
+              incidentLabel: fallbackTarget.incidentLabel,
+              kind: fallbackTarget.kind === "incident" ? ("incident" as const) : ("return_to_base" as const),
+              pathCoords: backRouted.path_coords,
+              travelTimeSec: Math.max(backRouted.travel_time_sec, 60),
+              startedAtMs: now,
+            };
+          }
+
+          return leg;
+        })
       );
+
+      setDispatchLegs(updatedLegs);
+      setDispatchNowMs(now);
     }
   }
 
