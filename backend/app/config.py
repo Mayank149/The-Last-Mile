@@ -15,23 +15,34 @@ BBOX_WEST = 77.6120
 
 AREA_NAME = "Koramangala & Ejipura, Bengaluru"
 
-# Documented assumed speeds (km/h) by OSM highway class for planning estimates
-# (Used when reliable speed data is unavailable; not live traffic data.)
+# Documented assumed speeds (km/h) by OSM highway class for Bengaluru urban-flood response
+# (Calibrated for flooded urban simulation where typical cross-neighborhood responses take 15-30 min.)
 ASSUMED_SPEED_KMH: dict[str, float] = {
-    "trunk": 40.0,
-    "trunk_link": 30.0,
-    "primary": 35.0,
-    "primary_link": 25.0,
-    "secondary": 30.0,
-    "secondary_link": 22.0,
-    "tertiary": 25.0,
-    "tertiary_link": 20.0,
-    "residential": 18.0,
-    "unclassified": 18.0,
-    "living_street": 12.0,
-    "service": 12.0,
+    "trunk": 14.0,
+    "trunk_link": 11.0,
+    "primary": 12.0,
+    "primary_link": 10.0,
+    "secondary": 10.0,
+    "secondary_link": 9.0,
+    "tertiary": 9.0,
+    "tertiary_link": 8.0,
+    "residential": 7.5,
+    "unclassified": 7.5,
+    "living_street": 6.0,
+    "service": 6.0,
 }
-DEFAULT_SPEED_KMH = 18.0
+DEFAULT_SPEED_KMH = 7.5
+
+# Realistic urban dispatch mobilization overhead and per-segment junction delay (seconds)
+DISPATCH_MOBILIZATION_SEC = 480.0
+INTERSECTION_DELAY_SEC = 18.0
+
+# Engaged-team scheduling policy:
+# Total ETA for an engaged team = busy_remaining_sec + buffer_sec + travel_time_sec.
+# An engaged team is chosen over an available (free) team only if its total ETA is
+# more than 15 minutes (900s) shorter than the free team's ETA.
+ENGAGED_TEAM_BUFFER_SEC = 900.0
+ENGAGED_ADVANTAGE_THRESHOLD_SEC = 900.0
 
 # Degraded road travel-time multiplier (simulated floodwater / partial obstruction)
 DEGRADED_TIME_MULTIPLIER = 3.0

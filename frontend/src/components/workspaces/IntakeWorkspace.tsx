@@ -8,6 +8,7 @@ import {
   X,
 } from "lucide-react";
 import { createIncident, extractIncident } from "../../api/client";
+import TiltCard from "../ui/TiltCard";
 import type {
   Coordinates,
   Incident,
@@ -55,7 +56,9 @@ export default function IntakeWorkspace({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
-  const [filterVerification, setFilterVerification] = useState<"all" | "unverified" | "verified">("all");
+  const [filterVerification, setFilterVerification] = useState<"all" | "unverified" | "verified">(
+    "all"
+  );
 
   async function handleExtract() {
     if (message.trim().length < 5) return;
@@ -96,7 +99,7 @@ export default function IntakeWorkspace({
       setDraft(null);
       onClearPickedDraftCoords();
       setSuccessMessage(
-        `Incident ${created.id.toUpperCase()} successfully logged! Verification: ${created.verification}`
+        `Incident ${created.id.toUpperCase()} logged! Verification: ${created.verification}`
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save incident");
@@ -121,9 +124,10 @@ export default function IntakeWorkspace({
       {/* Workspace Header */}
       <div className="workspace-header">
         <div>
-          <h2 className="workspace-title">Incident Intake &amp; NLP Extraction (FR-01)</h2>
+          <span className="workspace-kicker">FR-01 NLP TRIAGE PIPELINE</span>
+          <h2 className="workspace-title">Incident Intake &amp; Entity Extraction</h2>
           <p className="workspace-subtitle">
-            Parse unstructured distress reports via Gemini API or local fallback, review extracted entities, and verify map locations.
+            Parse unstructured distress reports via Gemini API or local fallback, review extracted entities, and verify GPS pins.
           </p>
         </div>
         <div className="workspace-header-actions">
@@ -137,8 +141,7 @@ export default function IntakeWorkspace({
       <div className="intake-layout-grid">
         {/* Left Column: Intake Input & Extracted Draft Inspector */}
         <div className="intake-main-col">
-          {/* Input Card */}
-          <div className="card">
+          <TiltCard className="card" intensity={2} glowColor="violet">
             <h3 className="card-title">1. Raw Emergency Message Input</h3>
             <p className="intake-guide-text">
               Paste citizen reports, social media alerts, or transcribed emergency calls.
@@ -153,7 +156,7 @@ export default function IntakeWorkspace({
             />
 
             <div className="sample-chips-wrap">
-              <span className="sample-label">Or load sample message:</span>
+              <span className="sample-label">Or load synthetic test report:</span>
               <div className="sample-chips-row">
                 {SAMPLE_MESSAGES.map((s, idx) => (
                   <button
@@ -170,7 +173,7 @@ export default function IntakeWorkspace({
 
             <div className="intake-action-row">
               <button
-                className="btn btn-primary"
+                className="btn btn-accent-violet cyber-shimmer-btn"
                 onClick={handleExtract}
                 disabled={busy || message.trim().length < 5}
               >
@@ -204,7 +207,7 @@ export default function IntakeWorkspace({
                 <span>{successMessage}</span>
               </div>
             )}
-          </div>
+          </TiltCard>
 
           {/* Draft Inspector Card */}
           {draft && (
@@ -214,13 +217,12 @@ export default function IntakeWorkspace({
                   <h3 className="card-title">2. Extracted Incident Review</h3>
                   <span className="badge badge-info">Source: {draft.extraction_source}</span>
                 </div>
-                <div className="confidence-pill">
+                <div className="confidence-pill mono-tabular">
                   Confidence: <strong>{(draft.confidence * 100).toFixed(0)}%</strong>
                 </div>
               </div>
 
               <div className="draft-form-grid">
-                {/* Urgency Selector */}
                 <div className="form-group">
                   <label className="form-label">Urgency Assessment</label>
                   <select
@@ -237,15 +239,13 @@ export default function IntakeWorkspace({
                   </select>
                 </div>
 
-                {/* Priority Score Display */}
                 <div className="form-group">
                   <label className="form-label">Calculated Priority</label>
-                  <div className="priority-display-box">
+                  <div className="priority-display-box mono-tabular">
                     <strong>P{draft.priority_score}</strong> (Score: {draft.priority_score}/10)
                   </div>
                 </div>
 
-                {/* Location Hint Input */}
                 <div className="form-group full-width">
                   <label className="form-label">Location Hint (Human Operator Verified/Editable)</label>
                   <input
@@ -256,7 +256,6 @@ export default function IntakeWorkspace({
                   />
                 </div>
 
-                {/* Need Type & Required Capability */}
                 <div className="form-group">
                   <label className="form-label">Need Type</label>
                   <input
@@ -277,12 +276,11 @@ export default function IntakeWorkspace({
                   />
                 </div>
 
-                {/* Estimated Demand & Vulnerable Indicators */}
                 <div className="form-group">
                   <label className="form-label">Estimated Demand</label>
                   <input
                     type="number"
-                    className="form-input"
+                    className="form-input mono-tabular"
                     value={draft.estimated_demand}
                     onChange={(e) =>
                       setDraft({ ...draft, estimated_demand: Number(e.target.value) || 1 })
@@ -306,7 +304,6 @@ export default function IntakeWorkspace({
                 </div>
               </div>
 
-              {/* Uncertainty Callout */}
               {draft.uncertainty_notes && (
                 <div className="uncertainty-box">
                   <AlertTriangle size={14} className="text-amber flex-shrink-0" />
@@ -316,11 +313,10 @@ export default function IntakeWorkspace({
                 </div>
               )}
 
-              {/* Geographic Coordinates Pinning Box */}
               <div className="geo-verification-box">
                 <div className="geo-box-top">
                   <div className="geo-title">
-                    <MapPin size={16} className="text-sky" />
+                    <MapPin size={16} className="text-cyan" />
                     <strong>Geographic Location Verification</strong>
                   </div>
                   {pickedDraftCoords ? (
@@ -331,13 +327,13 @@ export default function IntakeWorkspace({
                 </div>
 
                 <p className="geo-box-desc">
-                  Under the project safety guidelines, AI is <strong>strictly forbidden</strong> from inventing or approximating exact GPS coordinates. You must pin or verify the coordinates on the map.
+                  Under project safety guidelines, AI is <strong>strictly forbidden</strong> from inventing exact GPS coordinates. Pin or verify coordinates on the map.
                 </p>
 
                 <div className="geo-action-row">
                   <button className="btn btn-secondary" onClick={handlePinOnMap}>
                     <MapPin size={14} />
-                    <span>
+                    <span className="mono-tabular">
                       {pickedDraftCoords
                         ? `Change Pin (${pickedDraftCoords.lat}, ${pickedDraftCoords.lon})`
                         : "Pick / Pin Location on Map"}
@@ -357,10 +353,9 @@ export default function IntakeWorkspace({
                 </div>
               </div>
 
-              {/* Confirm / Save Incident */}
               <div className="confirm-incident-row">
                 <button
-                  className="btn btn-primary btn-lg"
+                  className="btn btn-primary btn-lg cyber-shimmer-btn"
                   onClick={handleConfirm}
                   disabled={busy}
                 >
@@ -382,7 +377,9 @@ export default function IntakeWorkspace({
         <div className="intake-side-col">
           <div className="card">
             <div className="card-header-row">
-              <h3 className="card-title">Ingested Incidents Stream ({filteredIncidents.length})</h3>
+              <h3 className="card-title">
+                Ingested Incidents Stream (<span className="mono-tabular">{filteredIncidents.length}</span>)
+              </h3>
             </div>
 
             <div className="filter-chip-row">
@@ -410,25 +407,27 @@ export default function IntakeWorkspace({
               {filteredIncidents.map((inc) => (
                 <div key={inc.id} className="ingested-item-card">
                   <div className="ingested-item-top">
-                    <span className="incident-id-badge">{inc.id.toUpperCase()}</span>
-                    <span className={`badge badge-${inc.urgency}`}>{inc.urgency}</span>
-                    <span
-                      className={`badge ${
-                        inc.verification === "verified" ? "badge-ok" : "badge-warn"
-                      }`}
-                    >
-                      {inc.verification === "verified" ? "Verified" : "Unverified"}
-                    </span>
+                    <span className="incident-id-badge mono-tabular">{inc.id.toUpperCase()}</span>
+                    <div className="incident-status-badges">
+                      <span className={`badge badge-${inc.urgency}`}>{inc.urgency}</span>
+                      <span
+                        className={`badge ${
+                          inc.verification === "verified" ? "badge-ok" : "badge-warn"
+                        }`}
+                      >
+                        {inc.verification === "verified" ? "Verified" : "Unverified"}
+                      </span>
+                    </div>
                   </div>
 
                   <div className="ingested-item-desc">{inc.location_hint}</div>
 
-                  <div className="ingested-item-meta">
+                  <div className="ingested-item-meta mono-tabular">
                     Need: <strong>{inc.need_type}</strong> · Priority:{" "}
                     <strong>P{inc.priority_score}</strong>
                   </div>
 
-                  <div className="ingested-item-source">
+                  <div className="ingested-item-source mono-tabular">
                     Source: {inc.extraction_source} · Conf: {(inc.confidence * 100).toFixed(0)}%
                   </div>
 

@@ -4,6 +4,7 @@ import type {
   CoverageGapsResponse,
   Incident,
   IncidentExtractionResult,
+  ResolveIncidentsResponse,
   RoadEdge,
   RoadStatus,
   ScenarioResponse,
@@ -107,5 +108,21 @@ export function fetchCoverageGaps(): Promise<CoverageGapsResponse> {
 export function runAllocation(): Promise<AllocationResponse> {
   return requestJson<AllocationResponse>("/allocation/run", {
     method: "POST",
+  });
+}
+
+export function activateDispatch(
+  assignments: { team_id: string; incident_id: string }[]
+): Promise<{ status: string; assigned_count: number }> {
+  return requestJson<{ status: string; assigned_count: number }>("/dispatch/activate", {
+    method: "POST",
+    body: JSON.stringify({ assignments }),
+  });
+}
+
+export function resolveIncidents(incidentIds: string[]): Promise<ResolveIncidentsResponse> {
+  return requestJson<ResolveIncidentsResponse>("/incidents/resolve", {
+    method: "POST",
+    body: JSON.stringify({ incident_ids: incidentIds }),
   });
 }

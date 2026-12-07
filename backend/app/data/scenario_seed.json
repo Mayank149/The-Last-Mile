@@ -44,6 +44,8 @@
       "name": "Echo Rapid Assessment",
       "coordinates": { "lat": 12.9412, "lon": 77.6195 },
       "availability": "busy",
+      "busy_remaining_sec": 900,
+      "buffer_sec": 900,
       "capacity": 2,
       "capabilities": ["assessment", "medical_aid"],
       "assigned_incident_ids": []

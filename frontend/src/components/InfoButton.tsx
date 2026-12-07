@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { HelpCircle, X } from "lucide-react";
+import { useEffect, useState } from "react";
+import { HelpCircle, Sparkles, X } from "lucide-react";
 
 interface InfoButtonProps {
   title: string;
@@ -17,6 +17,15 @@ export default function InfoButton({
   label,
 }: InfoButtonProps) {
   const [open, setOpen] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open]);
 
   return (
     <>
@@ -50,8 +59,10 @@ export default function InfoButton({
             aria-labelledby="info-modal-title"
           >
             <div className="info-modal-header">
-              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <HelpCircle size={17} style={{ color: "#38bdf8" }} />
+              <div className="info-modal-title-wrap">
+                <div className="info-modal-icon-badge">
+                  <Sparkles size={15} />
+                </div>
                 <h3 id="info-modal-title" className="info-modal-title">
                   {title}
                 </h3>
@@ -71,7 +82,7 @@ export default function InfoButton({
 
               {steps.length > 0 && (
                 <div className="info-modal-steps">
-                  <div className="info-modal-section-label">How to use it</div>
+                  <div className="info-modal-section-label">Operational Sequence</div>
                   <ol>
                     {steps.map((s, idx) => (
                       <li key={idx}>{s}</li>
@@ -89,7 +100,7 @@ export default function InfoButton({
                 className="btn btn-sm btn-primary"
                 onClick={() => setOpen(false)}
               >
-                Got it
+                Understood
               </button>
             </div>
           </div>

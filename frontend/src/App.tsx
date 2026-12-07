@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import {
+  activateDispatch,
   applyRoadDisruption,
   fetchCoverageGaps,
   fetchMapRoads,
   fetchScenario,
   resetScenario,
+  resolveIncidents,
   runAllocation,
   runSimulation,
   verifyIncidentLocation,
@@ -12,11 +14,18 @@ import {
 import Header from "./components/Header";
 import Navigation from "./components/Navigation";
 import type { AnimationRoute } from "./components/MapView";
+import CyberBackdrop from "./components/ui/CyberBackdrop";
 import CoverageAllocationWorkspace from "./components/workspaces/CoverageAllocationWorkspace";
 import IntakeWorkspace from "./components/workspaces/IntakeWorkspace";
 import MapWorkspace from "./components/workspaces/MapWorkspace";
 import OperationsWorkspace from "./components/workspaces/OperationsWorkspace";
 import OverviewWorkspace from "./components/workspaces/OverviewWorkspace";
+import {
+  assignmentToDispatchLeg,
+  computeLegDispatchStates,
+  type ActiveDispatchLeg,
+  type AssignmentDispatchState,
+} from "./utils/eta";
 import type {
   AllocationResponse,
   Coordinates,
@@ -67,8 +76,9 @@ export default function App() {
   const [pickingLocationFor, setPickingLocationFor] = useState<"draft" | string | null>(null);
   const [pickedDraftCoords, setPickedDraftCoords] = useState<Coordinates | null>(null);
 
-  // Real-time Team Dispatch Motion State
-  const [teamMotionStates, setTeamMotionStates] = useState<Record<string, "en_route" | "arrived">>({});
+  // Real-time Team Dispatch Motion & ETA Clock State
+  const [dispatchLegs, setDispatchLegs] = useState<ActiveDispatchLeg[]>([]);
+  const [dispatchNowMs, setDispatchNowMs] = useState<number>(() => Date.now());
 
   // Map Layer Visibility
   const [layers, setLayers] = useState({
@@ -122,29 +132,66 @@ export default function App() {
     void loadAll();
   }, []);
 
-  // ONLY OR-Tools Allocation dispatches and animates teams to their assigned incidents.
-  // Simulate Routes evaluates road reachability & travel-time detours without dispatching teams.
-  const animationRoutes: AnimationRoute[] = useMemo(() => {
-    if (!scenario || !allocation) return [];
-    const routes: AnimationRoute[] = [];
-    const assignedTeams = new Set<string>();
+  const assignmentDispatchStates: Record<string, AssignmentDispatchState> = useMemo(() => {
+    if (dispatchLegs.length === 0) return {};
+    return computeLegDispatchStates(dispatchLegs, dispatchNowMs);
+  }, [dispatchLegs, dispatchNowMs]);
 
-    for (const a of allocation.optimised.assignments) {
-      if (assignedTeams.has(a.team_id) || a.path_coords.length < 2) continue;
+  const teamMotionStates: Record<string, "en_route" | "arrived" | "returning" | "at_base"> = useMemo(() => {
+    if (dispatchLegs.length === 0) return {};
+    const byTeam = new Map<string, AssignmentDispatchState[]>();
+    for (const state of Object.values(assignmentDispatchStates)) {
+      const list = byTeam.get(state.teamId) ?? [];
+      list.push(state);
+      byTeam.set(state.teamId, list);
+    }
+    const result: Record<string, "en_route" | "arrived" | "returning" | "at_base"> = {};
+    for (const [teamId, states] of byTeam.entries()) {
+      const hasReturn = states.some((s) => s.kind === "return_to_base");
+      if (hasReturn) {
+        result[teamId] = states.every((s) => s.arrived) ? "at_base" : "returning";
+      } else {
+        result[teamId] = states.every((s) => s.arrived) ? "arrived" : "en_route";
+      }
+    }
+    return result;
+  }, [dispatchLegs, assignmentDispatchStates]);
+
+  const allDispatchedArrived = useMemo(() => {
+    const states = Object.values(assignmentDispatchStates);
+    return states.length > 0 && states.every((s) => s.arrived);
+  }, [assignmentDispatchStates]);
+
+  useEffect(() => {
+    if (dispatchLegs.length === 0 || allDispatchedArrived) return;
+    const timer = window.setInterval(() => {
+      setDispatchNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [dispatchLegs.length, allDispatchedArrived]);
+
+  // ONLY OR-Tools Allocation / Reassignment / Return-to-Base dispatches animate teams along roads.
+  const animationRoutes: AnimationRoute[] = useMemo(() => {
+    if (!scenario || dispatchLegs.length === 0) return [];
+    const routes: AnimationRoute[] = [];
+
+    for (const leg of dispatchLegs) {
+      if (leg.pathCoords.length < 2) continue;
       routes.push({
-        teamId: a.team_id,
-        teamName: a.team_name,
-        incidentId: a.incident_id,
-        incidentLabel: a.incident_label,
-        pathCoords: a.path_coords as [number, number][],
-        color: "#a855f7",
-        type: "allocation",
-        travelTimeSec: a.travel_time_sec || 120,
+        teamId: leg.teamId,
+        teamName: leg.teamName,
+        incidentId: leg.incidentId,
+        incidentLabel: leg.incidentLabel,
+        pathCoords: leg.pathCoords,
+        color: leg.kind === "return_to_base" ? "#22d3ee" : "#a855f7",
+        type: leg.kind === "return_to_base" ? "return_to_base" : "allocation",
+        travelTimeSec: leg.travelTimeSec,
+        startedAtMs: leg.startedAtMs,
+        preTravelDelaySec: (leg.busyWaitSec ?? 0) + (leg.bufferSec ?? 0),
       });
-      assignedTeams.add(a.team_id);
     }
     return routes;
-  }, [scenario, allocation]);
+  }, [scenario, dispatchLegs]);
 
   // Representative simulated routes per incident when Simulation is run (for reachability/detour visualization)
   const simulationPreviewRoutes: RouteComparison[] = useMemo(() => {
@@ -175,7 +222,7 @@ export default function App() {
       setActiveRoute(null);
       setGaps(null);
       setAllocation(null);
-      setTeamMotionStates({});
+      setDispatchLegs([]);
       setPickingLocationFor(null);
       setPickedDraftCoords(null);
     } finally {
@@ -187,7 +234,6 @@ export default function App() {
     if (pickingLocationFor === "draft") {
       setPickedDraftCoords(coords);
       setPickingLocationFor(null);
-      // Switch back to intake workspace so operator sees confirmed pin
       handleSelectWorkspace("intake");
       return;
     }
@@ -234,7 +280,7 @@ export default function App() {
       const sim = await runSimulation();
       setSimulation(sim);
       setAllocation(null);
-      setTeamMotionStates({});
+      setDispatchLegs([]);
       if (sim.routes.length > 0) {
         const delayed = sim.routes.find((r) => r.route_status === "detoured_or_delayed");
         setActiveRoute(delayed ?? null);
@@ -258,13 +304,112 @@ export default function App() {
     setBusy(true);
     try {
       const res = await runAllocation();
+      await activateDispatch(
+        res.optimised.assignments.map((a) => ({
+          team_id: a.team_id,
+          incident_id: a.incident_id,
+        }))
+      );
+      const scen = await fetchScenario();
+      const now = Date.now();
+      setScenario(scen);
       setAllocation(res);
       setActiveRoute(null);
-      const initialStates: Record<string, "en_route" | "arrived"> = {};
-      for (const a of res.optimised.assignments) {
-        initialStates[a.team_id] = "en_route";
-      }
-      setTeamMotionStates(initialStates);
+      setDispatchLegs(res.optimised.assignments.map((a) => assignmentToDispatchLeg(a, now)));
+      setDispatchNowMs(now);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleResolveIncidents(incidentIds: string[]) {
+    if (incidentIds.length === 0) return;
+    setBusy(true);
+    try {
+      const res = await resolveIncidents(incidentIds);
+      const now = Date.now();
+      const resolvedSet = new Set(res.resolved_incident_ids);
+
+      setScenario((prev) =>
+        prev
+          ? {
+              ...prev,
+              incidents: res.incidents,
+              teams: res.teams,
+            }
+          : prev
+      );
+
+      const newReassignedLegs: ActiveDispatchLeg[] = res.reassigned.map((r) => ({
+        teamId: r.team_id,
+        teamName: r.team_name,
+        incidentId: r.incident_id,
+        incidentLabel: r.incident_label,
+        kind: "incident",
+        pathCoords: r.path_coords,
+        travelTimeSec: r.travel_time_sec,
+        startedAtMs: now,
+      }));
+
+      const newReturnLegs: ActiveDispatchLeg[] = res.returning_to_base.map((r) => ({
+        teamId: r.team_id,
+        teamName: r.team_name,
+        incidentId: "base",
+        incidentLabel: "Base",
+        kind: "return_to_base",
+        pathCoords: r.path_coords,
+        travelTimeSec: r.travel_time_sec,
+        startedAtMs: now,
+      }));
+
+      const movingTeamIds = new Set([
+        ...newReassignedLegs.map((l) => l.teamId),
+        ...newReturnLegs.map((l) => l.teamId),
+      ]);
+
+      setDispatchLegs((prev) => {
+        const kept = prev.filter(
+          (l) => !resolvedSet.has(l.incidentId) && !movingTeamIds.has(l.teamId)
+        );
+        return [...kept, ...newReassignedLegs, ...newReturnLegs];
+      });
+
+      setAllocation((prev) => {
+        if (!prev) return prev;
+        const remainingAssignments = prev.optimised.assignments.filter(
+          (a) => !resolvedSet.has(a.incident_id)
+        );
+        const addedAssignments = res.reassigned.map((r) => ({
+          incident_id: r.incident_id,
+          incident_label: r.incident_label,
+          priority_score: r.priority_score,
+          urgency: r.urgency,
+          team_id: r.team_id,
+          team_name: r.team_name,
+          travel_time_sec: r.travel_time_sec,
+          distance_m: r.distance_m,
+          path_coords: r.path_coords,
+          rationale: r.rationale,
+        }));
+        const nextAssignments = [...remainingAssignments, ...addedAssignments];
+        const nextUnassigned = prev.optimised.unassigned.filter(
+          (u) =>
+            !resolvedSet.has(u.incident_id) &&
+            !res.reassigned.some((r) => r.incident_id === u.incident_id)
+        );
+        return {
+          ...prev,
+          optimised: {
+            ...prev.optimised,
+            assignments: nextAssignments,
+            unassigned: nextUnassigned,
+            total_assigned: nextAssignments.length,
+            total_unassigned: nextUnassigned.length,
+          },
+        };
+      });
+
+      setDispatchNowMs(now);
     } finally {
       setBusy(false);
     }
@@ -288,11 +433,20 @@ export default function App() {
   if (loading) {
     return (
       <div className="app-loading-screen">
-        <div className="loading-spinner" />
-        <h2 className="loading-title">Loading THE LAST MILE Emergency Environment</h2>
-        <p className="loading-desc">
-          Mounting OpenStreetMap road network &amp; scenario state for Koramangala &amp; Ejipura...
-        </p>
+        <CyberBackdrop />
+        <div className="orbital-loader" aria-hidden="true">
+          <div className="orbital-ring orbital-ring-1" />
+          <div className="orbital-ring orbital-ring-2" />
+          <div className="orbital-ring orbital-ring-3" />
+          <div className="orbital-core" />
+        </div>
+        <div className="loading-text-block">
+          <span className="loading-kicker">INITIALIZING CYBER-TACTICAL KERNEL</span>
+          <h2 className="loading-title">THE LAST MILE</h2>
+          <p className="loading-desc">
+            Mounting OpenStreetMap road graph &amp; telemetry state for Koramangala &amp; Ejipura...
+          </p>
+        </div>
       </div>
     );
   }
@@ -300,7 +454,9 @@ export default function App() {
   if (error || !scenario) {
     return (
       <div className="app-error-screen">
+        <CyberBackdrop />
         <div className="error-card">
+          <span className="error-kicker">API LINK INTERRUPTED</span>
           <h2>Failed to Connect to Emergency Monolith API</h2>
           <p>{error ?? "Backend scenario state is unavailable."}</p>
           <button className="btn btn-primary" onClick={() => void loadAll()}>
@@ -315,6 +471,8 @@ export default function App() {
 
   return (
     <div className="app-shell">
+      <CyberBackdrop />
+
       {/* Top Header */}
       <Header
         metadata={metadata}
@@ -327,7 +485,6 @@ export default function App() {
 
       {/* Main Body Shell: Left Navigation + Main Content Area */}
       <div className="app-body">
-        {/* Left Navigation */}
         <Navigation
           activeWorkspace={activeWorkspace}
           onSelectWorkspace={handleSelectWorkspace}
@@ -346,116 +503,124 @@ export default function App() {
             activeWorkspace === "map" ? "main-content-map-mode" : ""
           }`}
         >
-          {activeWorkspace === "overview" && (
-            <OverviewWorkspace
-              scenario={scenario}
-              roads={roads}
-              simulation={simulation}
-              gaps={gaps}
-              allocation={allocation}
-              selectedRoad={selectedRoad}
-              onSelectRoad={setSelectedRoad}
-              onDisruptRoad={handleDisruptRoad}
-              activeRoute={activeRoute}
-              onClearActiveRoute={() => setActiveRoute(null)}
-              layers={layers}
-              onToggleLayer={(key) => setLayers((prev) => ({ ...prev, [key]: !prev[key] }))}
-              animationRoutes={animationRoutes}
-              simulationPreviewRoutes={simulationPreviewRoutes}
-              teamMotionStates={teamMotionStates}
-              onTeamArrived={(teamId) =>
-                setTeamMotionStates((prev) => ({ ...prev, [teamId]: "arrived" }))
-              }
-              onNavigate={handleSelectWorkspace}
-              onSelectUrgencyFilter={(u) => setUrgencyFilter(u)}
-              onRunSimulation={handleRunSimulation}
-              onAnalyzeGaps={handleRefreshGaps}
-              onRunAllocation={handleRunAllocation}
-              busy={busy}
-            />
-          )}
+          <div key={activeWorkspace} className="workspace-transition-stage">
+            {activeWorkspace === "overview" && (
+              <OverviewWorkspace
+                scenario={scenario}
+                roads={roads}
+                simulation={simulation}
+                gaps={gaps}
+                allocation={allocation}
+                selectedRoad={selectedRoad}
+                onSelectRoad={setSelectedRoad}
+                onDisruptRoad={handleDisruptRoad}
+                activeRoute={activeRoute}
+                onClearActiveRoute={() => setActiveRoute(null)}
+                layers={layers}
+                onToggleLayer={(key) => setLayers((prev) => ({ ...prev, [key]: !prev[key] }))}
+                animationRoutes={animationRoutes}
+                simulationPreviewRoutes={simulationPreviewRoutes}
+                dispatchLegs={dispatchLegs}
+                assignmentDispatchStates={assignmentDispatchStates}
+                teamMotionStates={teamMotionStates}
+                onTeamArrived={() => setDispatchNowMs(Date.now())}
+                onResolveIncidents={handleResolveIncidents}
+                onNavigate={handleSelectWorkspace}
+                onSelectUrgencyFilter={(u) => setUrgencyFilter(u)}
+                onRunSimulation={handleRunSimulation}
+                onAnalyzeGaps={handleRefreshGaps}
+                onRunAllocation={handleRunAllocation}
+                busy={busy}
+              />
+            )}
 
-          {activeWorkspace === "operations" && (
-            <OperationsWorkspace
-              roads={roads}
-              incidents={incidents}
-              teams={teams}
-              selectedRoad={selectedRoad}
-              onSelectRoad={setSelectedRoad}
-              onDisruptRoad={handleDisruptRoad}
-              simulation={simulation}
-              activeRoute={activeRoute}
-              onSelectActiveRoute={setActiveRoute}
-              onRunSimulation={handleRunSimulation}
-              urgencyFilter={urgencyFilter}
-              onSetUrgencyFilter={setUrgencyFilter}
-              onStartPinLocation={(incidentId) => {
-                setPickingLocationFor(incidentId);
-                handleSelectWorkspace("map");
-              }}
-              onNavigate={handleSelectWorkspace}
-              busy={busy}
-            />
-          )}
+            {activeWorkspace === "operations" && (
+              <OperationsWorkspace
+                roads={roads}
+                incidents={incidents}
+                teams={teams}
+                allocation={allocation}
+                assignmentDispatchStates={assignmentDispatchStates}
+                teamMotionStates={teamMotionStates}
+                onResolveIncidents={handleResolveIncidents}
+                selectedRoad={selectedRoad}
+                onSelectRoad={setSelectedRoad}
+                onDisruptRoad={handleDisruptRoad}
+                simulation={simulation}
+                activeRoute={activeRoute}
+                onSelectActiveRoute={setActiveRoute}
+                onRunSimulation={handleRunSimulation}
+                urgencyFilter={urgencyFilter}
+                onSetUrgencyFilter={setUrgencyFilter}
+                onStartPinLocation={(incidentId) => {
+                  setPickingLocationFor(incidentId);
+                  handleSelectWorkspace("map");
+                }}
+                onNavigate={handleSelectWorkspace}
+                busy={busy}
+              />
+            )}
 
-          {activeWorkspace === "intake" && (
-            <IntakeWorkspace
-              incidents={incidents}
-              onIncidentCreated={handleIncidentCreated}
-              pickedDraftCoords={pickedDraftCoords}
-              onClearPickedDraftCoords={() => setPickedDraftCoords(null)}
-              onStartPinLocationForDraft={() => {
-                setPickingLocationFor("draft");
-                handleSelectWorkspace("map");
-              }}
-              onNavigate={handleSelectWorkspace}
-              onStartPinLocationForIncident={(incidentId) => {
-                setPickingLocationFor(incidentId);
-                handleSelectWorkspace("map");
-              }}
-            />
-          )}
+            {activeWorkspace === "intake" && (
+              <IntakeWorkspace
+                incidents={incidents}
+                onIncidentCreated={handleIncidentCreated}
+                pickedDraftCoords={pickedDraftCoords}
+                onClearPickedDraftCoords={() => setPickedDraftCoords(null)}
+                onStartPinLocationForDraft={() => {
+                  setPickingLocationFor("draft");
+                  handleSelectWorkspace("map");
+                }}
+                onNavigate={handleSelectWorkspace}
+                onStartPinLocationForIncident={(incidentId) => {
+                  setPickingLocationFor(incidentId);
+                  handleSelectWorkspace("map");
+                }}
+              />
+            )}
 
-          {activeWorkspace === "coverage-allocation" && (
-            <CoverageAllocationWorkspace
-              gaps={gaps}
-              allocation={allocation}
-              busy={busy}
-              onRefreshGaps={handleRefreshGaps}
-              onRunAllocation={handleRunAllocation}
-              onNavigate={handleSelectWorkspace}
-              onSelectActiveRoute={setActiveRoute}
-            />
-          )}
+            {activeWorkspace === "coverage-allocation" && (
+              <CoverageAllocationWorkspace
+                gaps={gaps}
+                allocation={allocation}
+                assignmentDispatchStates={assignmentDispatchStates}
+                busy={busy}
+                onRefreshGaps={handleRefreshGaps}
+                onRunAllocation={handleRunAllocation}
+                onResolveIncidents={handleResolveIncidents}
+                onNavigate={handleSelectWorkspace}
+                onSelectActiveRoute={setActiveRoute}
+              />
+            )}
 
-          {activeWorkspace === "map" && (
-            <MapWorkspace
-              bbox={metadata.bbox}
-              roads={roads}
-              incidents={incidents}
-              teams={teams}
-              shelters={shelters}
-              zones={zones}
-              zoneGaps={gaps?.zones ?? []}
-              allocationAssignments={allocation?.optimised.assignments ?? []}
-              activeRoute={activeRoute}
-              onClearActiveRoute={() => setActiveRoute(null)}
-              selectedRoad={selectedRoad}
-              onSelectRoad={setSelectedRoad}
-              onDisruptRoad={handleDisruptRoad}
-              pickingLocationFor={pickingLocationFor}
-              onCancelPickLocation={() => setPickingLocationFor(null)}
-              onMapPickLocation={handleMapPickLocation}
-              layers={layers}
-              onToggleLayer={(key) => setLayers((prev) => ({ ...prev, [key]: !prev[key] }))}
-              busy={busy}
-              animationRoutes={animationRoutes}
-              simulationPreviewRoutes={simulationPreviewRoutes}
-              onTeamArrived={(teamId) =>
-                setTeamMotionStates((prev) => ({ ...prev, [teamId]: "arrived" }))
-              }
-            />
-          )}
+            {activeWorkspace === "map" && (
+              <MapWorkspace
+                bbox={metadata.bbox}
+                roads={roads}
+                incidents={incidents}
+                teams={teams}
+                shelters={shelters}
+                zones={zones}
+                zoneGaps={gaps?.zones ?? []}
+                allocationAssignments={allocation?.optimised.assignments ?? []}
+                assignmentDispatchStates={assignmentDispatchStates}
+                activeRoute={activeRoute}
+                onClearActiveRoute={() => setActiveRoute(null)}
+                selectedRoad={selectedRoad}
+                onSelectRoad={setSelectedRoad}
+                onDisruptRoad={handleDisruptRoad}
+                pickingLocationFor={pickingLocationFor}
+                onCancelPickLocation={() => setPickingLocationFor(null)}
+                onMapPickLocation={handleMapPickLocation}
+                layers={layers}
+                onToggleLayer={(key) => setLayers((prev) => ({ ...prev, [key]: !prev[key] }))}
+                busy={busy}
+                animationRoutes={animationRoutes}
+                simulationPreviewRoutes={simulationPreviewRoutes}
+                onTeamArrived={() => setDispatchNowMs(Date.now())}
+              />
+            )}
+          </div>
         </main>
       </div>
     </div>

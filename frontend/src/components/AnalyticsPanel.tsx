@@ -17,26 +17,26 @@ export default function AnalyticsPanel({
   onRunAllocation,
 }: AnalyticsPanelProps) {
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+    <div className="panel-stack-md">
       <section className="card">
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
-          <h2 style={{ margin: 0 }}>Potential Response Gaps (FR-04)</h2>
-          <button className="btn" onClick={onRefreshGaps} disabled={busy}>
+        <div className="card-header-row">
+          <h2 className="card-title">Potential Response Gaps (FR-04)</h2>
+          <button className="btn btn-sm btn-secondary" onClick={onRefreshGaps} disabled={busy}>
             <ShieldAlert size={13} />
-            Analyze Gaps
+            <span>Analyze Gaps</span>
           </button>
         </div>
 
         {gaps ? (
-          <div style={{ fontSize: 12, display: "flex", flexDirection: "column", gap: 8 }}>
-            <div style={{ fontSize: 11, color: "#fbbf24" }}>{gaps.note}</div>
-            <div className="list-stack">
+          <div className="panel-stack-sm">
+            <div className="text-xs text-amber">{gaps.note}</div>
+            <div className="panel-stack-sm">
               {gaps.zones.map((z) => (
-                <div className="item-row" key={z.id}>
-                  <div className="item-header">
+                <div className="zone-gap-card" key={z.id}>
+                  <div className="card-header-row">
                     <strong>{z.name}</strong>
                     <span
-                      className={`badge ${
+                      className={`badge mono-tabular ${
                         z.gap_level === "high"
                           ? "badge-critical"
                           : z.gap_level === "moderate"
@@ -47,11 +47,11 @@ export default function AnalyticsPanel({
                       {z.gap_level} ({z.gap_score})
                     </span>
                   </div>
-                  <div style={{ fontSize: 11, color: "#94a3b8", marginBottom: 4 }}>
+                  <div className="text-xs text-muted mono-tabular">
                     Cov: {z.coverage_deficit} · Acc: {z.accessibility_deficit} · Uncert:{" "}
                     {z.reporting_uncertainty} · Res: {z.resource_deficit}
                   </div>
-                  <ul style={{ margin: 0, paddingLeft: 16, fontSize: 11, color: "#cbd5e1" }}>
+                  <ul className="factors-list">
                     {z.contributing_factors.map((f, idx) => (
                       <li key={idx}>{f}</li>
                     ))}
@@ -61,66 +61,56 @@ export default function AnalyticsPanel({
             </div>
           </div>
         ) : (
-          <div style={{ fontSize: 12, color: "#94a3b8" }}>
+          <div className="text-xs text-muted">
             Click <strong>Analyze Gaps</strong> to score zones using coverage, accessibility, reporting uncertainty, and nearby team capacity.
           </div>
         )}
       </section>
 
       <section className="card">
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
-          <h2 style={{ margin: 0 }}>Resource Allocation (FR-05)</h2>
-          <button className="btn" onClick={onRunAllocation} disabled={busy}>
+        <div className="card-header-row">
+          <h2 className="card-title">Resource Allocation (FR-05)</h2>
+          <button className="btn btn-sm btn-accent-violet" onClick={onRunAllocation} disabled={busy}>
             <Cpu size={13} />
-            Run OR-Tools
+            <span>Run OR-Tools</span>
           </button>
         </div>
 
         {allocation ? (
-          <div style={{ fontSize: 12, display: "flex", flexDirection: "column", gap: 8 }}>
-            <div style={{ fontSize: 11, color: "#fbbf24" }}>{allocation.human_review_note}</div>
-            <div
-              style={{
-                background: "#1e293b",
-                border: "1px solid #334155",
-                borderRadius: 6,
-                padding: 8,
-                fontSize: 11,
-              }}
-            >
+          <div className="panel-stack-sm">
+            <div className="text-xs text-amber">{allocation.human_review_note}</div>
+            <div className="panel-draft-well">
               <strong>OR-Tools vs Nearest-Team Baseline:</strong>
-              <div>{allocation.comparison.summary}</div>
+              <div className="text-xs text-muted">{allocation.comparison.summary}</div>
             </div>
 
-            <div className="list-stack">
+            <div className="panel-stack-sm">
               {allocation.optimised.assignments.map((a) => (
-                <div className="item-row" key={`${a.team_id}-${a.incident_id}`}>
-                  <div className="item-header">
+                <div className="assignment-card" key={`${a.team_id}-${a.incident_id}`}>
+                  <div className="card-header-row">
                     <strong>
                       {a.team_name.split(" ")[0]} → {a.incident_id.toUpperCase()}
                     </strong>
-                    <span className={`badge badge-${a.urgency}`}>P{a.priority_score}</span>
+                    <span className={`badge badge-${a.urgency} mono-tabular`}>
+                      P{a.priority_score}
+                    </span>
                   </div>
-                  <div style={{ color: "#cbd5e1", fontSize: 11 }}>{a.rationale}</div>
+                  <div className="text-xs text-muted">{a.rationale}</div>
                 </div>
               ))}
               {allocation.optimised.unassigned.map((u) => (
-                <div
-                  className="item-row"
-                  key={u.incident_id}
-                  style={{ borderColor: "#854d0e" }}
-                >
-                  <div className="item-header">
+                <div className="unassigned-card" key={u.incident_id}>
+                  <div className="card-header-row">
                     <strong>{u.incident_id.toUpperCase()} (Unassigned)</strong>
                     <span className="badge badge-warn">unassigned</span>
                   </div>
-                  <div style={{ color: "#fde047", fontSize: 11 }}>{u.reason}</div>
+                  <div className="unassigned-reason">{u.reason}</div>
                 </div>
               ))}
             </div>
           </div>
         ) : (
-          <div style={{ fontSize: 12, color: "#94a3b8" }}>
+          <div className="text-xs text-muted">
             Click <strong>Run OR-Tools</strong> to compute constrained team-to-incident recommendations and compare with the greedy baseline.
           </div>
         )}

@@ -32,7 +32,10 @@ export interface RescueTeam {
   id: string;
   name: string;
   coordinates: Coordinates;
+  base_coordinates?: Coordinates | null;
   availability: "available" | "busy" | "offline";
+  busy_remaining_sec?: number;
+  buffer_sec?: number;
   capacity: number;
   capabilities: string[];
   assigned_incident_ids: string[];
@@ -168,10 +171,45 @@ export interface AllocationAssignment {
   urgency: UrgencyLevel;
   team_id: string;
   team_name: string;
+  team_status_at_assign?: "available" | "engaged";
+  busy_wait_sec?: number;
+  buffer_sec?: number;
+  route_travel_time_sec?: number;
   travel_time_sec: number;
   distance_m: number;
   path_coords: [number, number][];
   rationale: string;
+}
+
+export interface ReassignedDispatchRoute {
+  action: "reassigned_to_incident";
+  team_id: string;
+  team_name: string;
+  incident_id: string;
+  incident_label: string;
+  priority_score: number;
+  urgency: UrgencyLevel;
+  travel_time_sec: number;
+  distance_m: number;
+  path_coords: [number, number][];
+  rationale: string;
+}
+
+export interface ReturnToBaseRoute {
+  action: "return_to_base";
+  team_id: string;
+  team_name: string;
+  travel_time_sec: number;
+  distance_m: number;
+  path_coords: [number, number][];
+}
+
+export interface ResolveIncidentsResponse {
+  resolved_incident_ids: string[];
+  reassigned: ReassignedDispatchRoute[];
+  returning_to_base: ReturnToBaseRoute[];
+  incidents: Incident[];
+  teams: RescueTeam[];
 }
 
 export interface UnassignedIncident {

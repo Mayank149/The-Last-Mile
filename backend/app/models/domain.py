@@ -79,7 +79,10 @@ class RescueTeam(BaseModel):
     id: str
     name: str
     coordinates: Coordinates
+    base_coordinates: Coordinates | None = None
     availability: Literal["available", "busy", "offline"] = "available"
+    busy_remaining_sec: float = 0.0
+    buffer_sec: float = 0.0
     capacity: int = Field(..., ge=1)
     capabilities: list[str] = Field(default_factory=list)
     assigned_incident_ids: list[str] = Field(default_factory=list)
@@ -160,6 +163,19 @@ class RoadDisruptionRequest(BaseModel):
 class SimulationRunRequest(BaseModel):
     team_id: str | None = None
     incident_id: str | None = None
+
+
+class DispatchAssignmentRef(BaseModel):
+    team_id: str
+    incident_id: str
+
+
+class DispatchActivateRequest(BaseModel):
+    assignments: list[DispatchAssignmentRef] = Field(default_factory=list)
+
+
+class ResolveIncidentsRequest(BaseModel):
+    incident_ids: list[str] = Field(..., min_length=1)
 
 
 class RouteComparison(BaseModel):
