@@ -76,32 +76,23 @@ export default function IncidentIntakePanel({
 
   return (
     <section className="card">
-      <h2>Emergency Report Intake (FR-01)</h2>
-      <div style={{ display: "flex", flexDirection: "column", gap: 8, fontSize: 12 }}>
+      <h2 className="card-title">Emergency Report Intake (FR-01)</h2>
+      <div className="panel-stack-sm">
         <textarea
           rows={3}
           placeholder="Paste unstructured flood emergency message..."
           value={message}
           onChange={(e) => setMessage(e.target.value)}
-          style={{
-            width: "100%",
-            background: "#1e293b",
-            color: "#f8fafc",
-            border: "1px solid #334155",
-            borderRadius: 6,
-            padding: 8,
-            fontSize: 12,
-            resize: "vertical",
-          }}
+          className="intake-textarea"
         />
-        <div className="filter-row">
+        <div className="chip-row">
           <button
-            className="btn"
+            className="btn btn-sm btn-accent-violet"
             onClick={handleExtract}
             disabled={busy || message.trim().length < 5}
           >
             <Sparkles size={13} />
-            {busy ? "Extracting..." : "Extract Fields"}
+            <span>{busy ? "Extracting..." : "Extract Fields"}</span>
           </button>
           <button
             className="chip"
@@ -119,41 +110,25 @@ export default function IncidentIntakePanel({
           </button>
         </div>
 
-        {error && <div style={{ color: "#fca5a5" }}>{error}</div>}
+        {error && <div className="error-alert">{error}</div>}
 
         {draft && (
-          <div
-            style={{
-              background: "#1e293b",
-              border: "1px solid #334155",
-              borderRadius: 6,
-              padding: 8,
-              display: "flex",
-              flexDirection: "column",
-              gap: 6,
-            }}
-          >
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <div className="panel-draft-well">
+            <div className="card-header-row">
               <strong>Extracted Draft ({draft.extraction_source})</strong>
-              <span className="badge badge-warn">
+              <span className="badge badge-warn mono-tabular">
                 Conf: {(draft.confidence * 100).toFixed(0)}%
               </span>
             </div>
 
-            <label style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-              <span style={{ color: "#94a3b8" }}>Urgency</span>
+            <label className="form-group">
+              <span className="form-label">Urgency</span>
               <select
+                className="form-select"
                 value={draft.urgency}
                 onChange={(e) =>
                   setDraft({ ...draft, urgency: e.target.value as UrgencyLevel })
                 }
-                style={{
-                  background: "#0f172a",
-                  color: "#f8fafc",
-                  border: "1px solid #334155",
-                  borderRadius: 4,
-                  padding: 4,
-                }}
               >
                 <option value="critical">critical</option>
                 <option value="high">high</option>
@@ -162,46 +137,37 @@ export default function IncidentIntakePanel({
               </select>
             </label>
 
-            <label style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-              <span style={{ color: "#94a3b8" }}>Location Hint (Operator Editable)</span>
+            <label className="form-group">
+              <span className="form-label">Location Hint (Operator Editable)</span>
               <input
                 type="text"
+                className="form-input"
                 value={draft.location_hint}
                 onChange={(e) => setDraft({ ...draft, location_hint: e.target.value })}
-                style={{
-                  background: "#0f172a",
-                  color: "#f8fafc",
-                  border: "1px solid #334155",
-                  borderRadius: 4,
-                  padding: 4,
-                }}
               />
             </label>
 
-            <div style={{ color: "#cbd5e1", fontSize: 11 }}>
+            <div className="text-xs text-muted">
               Need: <strong>{draft.need_type}</strong> · Indicators:{" "}
               {draft.vulnerable_indicators.length > 0
                 ? draft.vulnerable_indicators.join(", ")
                 : "none"}
             </div>
-            <div style={{ color: "#fbbf24", fontSize: 11 }}>{draft.uncertainty_notes}</div>
+            <div className="text-xs text-amber">{draft.uncertainty_notes}</div>
 
-            <div className="filter-row">
+            <div className="chip-row">
               <button
-                className={`btn ${pickingLocation ? "active" : ""}`}
+                className={`btn btn-sm ${pickingLocation ? "btn-primary" : "btn-secondary"}`}
                 onClick={onTogglePickLocation}
-                style={{
-                  borderColor: pickingLocation ? "#38bdf8" : undefined,
-                }}
               >
                 <MapPin size={13} />
-                {pickingLocation ? "Click Map Now..." : "Pick Location on Map"}
+                <span>{pickingLocation ? "Click Map Now..." : "Pick Location on Map"}</span>
               </button>
-              <button className="btn" onClick={handleConfirm} disabled={busy}>
+              <button className="btn btn-sm btn-primary" onClick={handleConfirm} disabled={busy}>
                 Confirm Incident
               </button>
             </div>
-            <div style={{ fontSize: 11, color: "#94a3b8" }}>
+            <div className="text-xs text-muted mono-tabular">
               {pickedCoords
                 ? `Pinned: ${pickedCoords.lat}, ${pickedCoords.lon} (will mark verified)`
                 : "No coordinates pinned yet (will save as unverified_location)."}

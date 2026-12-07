@@ -14,6 +14,7 @@ import {
 import Header from "./components/Header";
 import Navigation from "./components/Navigation";
 import type { AnimationRoute } from "./components/MapView";
+import CyberBackdrop from "./components/ui/CyberBackdrop";
 import CoverageAllocationWorkspace from "./components/workspaces/CoverageAllocationWorkspace";
 import IntakeWorkspace from "./components/workspaces/IntakeWorkspace";
 import MapWorkspace from "./components/workspaces/MapWorkspace";
@@ -182,7 +183,7 @@ export default function App() {
         incidentId: leg.incidentId,
         incidentLabel: leg.incidentLabel,
         pathCoords: leg.pathCoords,
-        color: leg.kind === "return_to_base" ? "#0ea5e9" : "#a855f7",
+        color: leg.kind === "return_to_base" ? "#22d3ee" : "#a855f7",
         type: leg.kind === "return_to_base" ? "return_to_base" : "allocation",
         travelTimeSec: leg.travelTimeSec,
         startedAtMs: leg.startedAtMs,
@@ -233,7 +234,6 @@ export default function App() {
     if (pickingLocationFor === "draft") {
       setPickedDraftCoords(coords);
       setPickingLocationFor(null);
-      // Switch back to intake workspace so operator sees confirmed pin
       handleSelectWorkspace("intake");
       return;
     }
@@ -433,11 +433,20 @@ export default function App() {
   if (loading) {
     return (
       <div className="app-loading-screen">
-        <div className="loading-spinner" />
-        <h2 className="loading-title">Loading THE LAST MILE Emergency Environment</h2>
-        <p className="loading-desc">
-          Mounting OpenStreetMap road network &amp; scenario state for Koramangala &amp; Ejipura...
-        </p>
+        <CyberBackdrop />
+        <div className="orbital-loader" aria-hidden="true">
+          <div className="orbital-ring orbital-ring-1" />
+          <div className="orbital-ring orbital-ring-2" />
+          <div className="orbital-ring orbital-ring-3" />
+          <div className="orbital-core" />
+        </div>
+        <div className="loading-text-block">
+          <span className="loading-kicker">INITIALIZING CYBER-TACTICAL KERNEL</span>
+          <h2 className="loading-title">THE LAST MILE</h2>
+          <p className="loading-desc">
+            Mounting OpenStreetMap road graph &amp; telemetry state for Koramangala &amp; Ejipura...
+          </p>
+        </div>
       </div>
     );
   }
@@ -445,7 +454,9 @@ export default function App() {
   if (error || !scenario) {
     return (
       <div className="app-error-screen">
+        <CyberBackdrop />
         <div className="error-card">
+          <span className="error-kicker">API LINK INTERRUPTED</span>
           <h2>Failed to Connect to Emergency Monolith API</h2>
           <p>{error ?? "Backend scenario state is unavailable."}</p>
           <button className="btn btn-primary" onClick={() => void loadAll()}>
@@ -460,6 +471,8 @@ export default function App() {
 
   return (
     <div className="app-shell">
+      <CyberBackdrop />
+
       {/* Top Header */}
       <Header
         metadata={metadata}
@@ -472,7 +485,6 @@ export default function App() {
 
       {/* Main Body Shell: Left Navigation + Main Content Area */}
       <div className="app-body">
-        {/* Left Navigation */}
         <Navigation
           activeWorkspace={activeWorkspace}
           onSelectWorkspace={handleSelectWorkspace}
@@ -491,122 +503,124 @@ export default function App() {
             activeWorkspace === "map" ? "main-content-map-mode" : ""
           }`}
         >
-          {activeWorkspace === "overview" && (
-            <OverviewWorkspace
-              scenario={scenario}
-              roads={roads}
-              simulation={simulation}
-              gaps={gaps}
-              allocation={allocation}
-              selectedRoad={selectedRoad}
-              onSelectRoad={setSelectedRoad}
-              onDisruptRoad={handleDisruptRoad}
-              activeRoute={activeRoute}
-              onClearActiveRoute={() => setActiveRoute(null)}
-              layers={layers}
-              onToggleLayer={(key) => setLayers((prev) => ({ ...prev, [key]: !prev[key] }))}
-              animationRoutes={animationRoutes}
-              simulationPreviewRoutes={simulationPreviewRoutes}
-              dispatchLegs={dispatchLegs}
-              assignmentDispatchStates={assignmentDispatchStates}
-              teamMotionStates={teamMotionStates}
-              onTeamArrived={() => setDispatchNowMs(Date.now())}
-              onResolveIncidents={handleResolveIncidents}
-              onNavigate={handleSelectWorkspace}
-              onSelectUrgencyFilter={(u) => setUrgencyFilter(u)}
-              onRunSimulation={handleRunSimulation}
-              onAnalyzeGaps={handleRefreshGaps}
-              onRunAllocation={handleRunAllocation}
-              busy={busy}
-            />
-          )}
+          <div key={activeWorkspace} className="workspace-transition-stage">
+            {activeWorkspace === "overview" && (
+              <OverviewWorkspace
+                scenario={scenario}
+                roads={roads}
+                simulation={simulation}
+                gaps={gaps}
+                allocation={allocation}
+                selectedRoad={selectedRoad}
+                onSelectRoad={setSelectedRoad}
+                onDisruptRoad={handleDisruptRoad}
+                activeRoute={activeRoute}
+                onClearActiveRoute={() => setActiveRoute(null)}
+                layers={layers}
+                onToggleLayer={(key) => setLayers((prev) => ({ ...prev, [key]: !prev[key] }))}
+                animationRoutes={animationRoutes}
+                simulationPreviewRoutes={simulationPreviewRoutes}
+                dispatchLegs={dispatchLegs}
+                assignmentDispatchStates={assignmentDispatchStates}
+                teamMotionStates={teamMotionStates}
+                onTeamArrived={() => setDispatchNowMs(Date.now())}
+                onResolveIncidents={handleResolveIncidents}
+                onNavigate={handleSelectWorkspace}
+                onSelectUrgencyFilter={(u) => setUrgencyFilter(u)}
+                onRunSimulation={handleRunSimulation}
+                onAnalyzeGaps={handleRefreshGaps}
+                onRunAllocation={handleRunAllocation}
+                busy={busy}
+              />
+            )}
 
-          {activeWorkspace === "operations" && (
-            <OperationsWorkspace
-              roads={roads}
-              incidents={incidents}
-              teams={teams}
-              allocation={allocation}
-              assignmentDispatchStates={assignmentDispatchStates}
-              teamMotionStates={teamMotionStates}
-              onResolveIncidents={handleResolveIncidents}
-              selectedRoad={selectedRoad}
-              onSelectRoad={setSelectedRoad}
-              onDisruptRoad={handleDisruptRoad}
-              simulation={simulation}
-              activeRoute={activeRoute}
-              onSelectActiveRoute={setActiveRoute}
-              onRunSimulation={handleRunSimulation}
-              urgencyFilter={urgencyFilter}
-              onSetUrgencyFilter={setUrgencyFilter}
-              onStartPinLocation={(incidentId) => {
-                setPickingLocationFor(incidentId);
-                handleSelectWorkspace("map");
-              }}
-              onNavigate={handleSelectWorkspace}
-              busy={busy}
-            />
-          )}
+            {activeWorkspace === "operations" && (
+              <OperationsWorkspace
+                roads={roads}
+                incidents={incidents}
+                teams={teams}
+                allocation={allocation}
+                assignmentDispatchStates={assignmentDispatchStates}
+                teamMotionStates={teamMotionStates}
+                onResolveIncidents={handleResolveIncidents}
+                selectedRoad={selectedRoad}
+                onSelectRoad={setSelectedRoad}
+                onDisruptRoad={handleDisruptRoad}
+                simulation={simulation}
+                activeRoute={activeRoute}
+                onSelectActiveRoute={setActiveRoute}
+                onRunSimulation={handleRunSimulation}
+                urgencyFilter={urgencyFilter}
+                onSetUrgencyFilter={setUrgencyFilter}
+                onStartPinLocation={(incidentId) => {
+                  setPickingLocationFor(incidentId);
+                  handleSelectWorkspace("map");
+                }}
+                onNavigate={handleSelectWorkspace}
+                busy={busy}
+              />
+            )}
 
-          {activeWorkspace === "intake" && (
-            <IntakeWorkspace
-              incidents={incidents}
-              onIncidentCreated={handleIncidentCreated}
-              pickedDraftCoords={pickedDraftCoords}
-              onClearPickedDraftCoords={() => setPickedDraftCoords(null)}
-              onStartPinLocationForDraft={() => {
-                setPickingLocationFor("draft");
-                handleSelectWorkspace("map");
-              }}
-              onNavigate={handleSelectWorkspace}
-              onStartPinLocationForIncident={(incidentId) => {
-                setPickingLocationFor(incidentId);
-                handleSelectWorkspace("map");
-              }}
-            />
-          )}
+            {activeWorkspace === "intake" && (
+              <IntakeWorkspace
+                incidents={incidents}
+                onIncidentCreated={handleIncidentCreated}
+                pickedDraftCoords={pickedDraftCoords}
+                onClearPickedDraftCoords={() => setPickedDraftCoords(null)}
+                onStartPinLocationForDraft={() => {
+                  setPickingLocationFor("draft");
+                  handleSelectWorkspace("map");
+                }}
+                onNavigate={handleSelectWorkspace}
+                onStartPinLocationForIncident={(incidentId) => {
+                  setPickingLocationFor(incidentId);
+                  handleSelectWorkspace("map");
+                }}
+              />
+            )}
 
-          {activeWorkspace === "coverage-allocation" && (
-            <CoverageAllocationWorkspace
-              gaps={gaps}
-              allocation={allocation}
-              assignmentDispatchStates={assignmentDispatchStates}
-              busy={busy}
-              onRefreshGaps={handleRefreshGaps}
-              onRunAllocation={handleRunAllocation}
-              onResolveIncidents={handleResolveIncidents}
-              onNavigate={handleSelectWorkspace}
-              onSelectActiveRoute={setActiveRoute}
-            />
-          )}
+            {activeWorkspace === "coverage-allocation" && (
+              <CoverageAllocationWorkspace
+                gaps={gaps}
+                allocation={allocation}
+                assignmentDispatchStates={assignmentDispatchStates}
+                busy={busy}
+                onRefreshGaps={handleRefreshGaps}
+                onRunAllocation={handleRunAllocation}
+                onResolveIncidents={handleResolveIncidents}
+                onNavigate={handleSelectWorkspace}
+                onSelectActiveRoute={setActiveRoute}
+              />
+            )}
 
-          {activeWorkspace === "map" && (
-            <MapWorkspace
-              bbox={metadata.bbox}
-              roads={roads}
-              incidents={incidents}
-              teams={teams}
-              shelters={shelters}
-              zones={zones}
-              zoneGaps={gaps?.zones ?? []}
-              allocationAssignments={allocation?.optimised.assignments ?? []}
-              assignmentDispatchStates={assignmentDispatchStates}
-              activeRoute={activeRoute}
-              onClearActiveRoute={() => setActiveRoute(null)}
-              selectedRoad={selectedRoad}
-              onSelectRoad={setSelectedRoad}
-              onDisruptRoad={handleDisruptRoad}
-              pickingLocationFor={pickingLocationFor}
-              onCancelPickLocation={() => setPickingLocationFor(null)}
-              onMapPickLocation={handleMapPickLocation}
-              layers={layers}
-              onToggleLayer={(key) => setLayers((prev) => ({ ...prev, [key]: !prev[key] }))}
-              busy={busy}
-              animationRoutes={animationRoutes}
-              simulationPreviewRoutes={simulationPreviewRoutes}
-              onTeamArrived={() => setDispatchNowMs(Date.now())}
-            />
-          )}
+            {activeWorkspace === "map" && (
+              <MapWorkspace
+                bbox={metadata.bbox}
+                roads={roads}
+                incidents={incidents}
+                teams={teams}
+                shelters={shelters}
+                zones={zones}
+                zoneGaps={gaps?.zones ?? []}
+                allocationAssignments={allocation?.optimised.assignments ?? []}
+                assignmentDispatchStates={assignmentDispatchStates}
+                activeRoute={activeRoute}
+                onClearActiveRoute={() => setActiveRoute(null)}
+                selectedRoad={selectedRoad}
+                onSelectRoad={setSelectedRoad}
+                onDisruptRoad={handleDisruptRoad}
+                pickingLocationFor={pickingLocationFor}
+                onCancelPickLocation={() => setPickingLocationFor(null)}
+                onMapPickLocation={handleMapPickLocation}
+                layers={layers}
+                onToggleLayer={(key) => setLayers((prev) => ({ ...prev, [key]: !prev[key] }))}
+                busy={busy}
+                animationRoutes={animationRoutes}
+                simulationPreviewRoutes={simulationPreviewRoutes}
+                onTeamArrived={() => setDispatchNowMs(Date.now())}
+              />
+            )}
+          </div>
         </main>
       </div>
     </div>

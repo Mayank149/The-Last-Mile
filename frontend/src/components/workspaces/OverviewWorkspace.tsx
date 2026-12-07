@@ -19,6 +19,10 @@ import {
 import MapView from "../MapView";
 import type { AnimationRoute } from "../MapView";
 import InfoButton from "../InfoButton";
+import AnimatedNumber from "../ui/AnimatedNumber";
+import HolographicRadar3D from "../ui/HolographicRadar3D";
+import TacticalGauge3D from "../ui/TacticalGauge3D";
+import TiltCard from "../ui/TiltCard";
 import {
   formatDuration,
   formatEta,
@@ -79,67 +83,13 @@ const LAYER_ITEMS: {
   icon: typeof Route;
   activeColor: string;
 }[] = [
-  { key: "roads", label: "Roads", icon: Route, activeColor: "#38bdf8" },
+  { key: "roads", label: "Roads", icon: Route, activeColor: "#22d3ee" },
   { key: "routes", label: "Routes", icon: Navigation, activeColor: "#a855f7" },
-  { key: "incidents", label: "Incidents", icon: AlertTriangle, activeColor: "#f97316" },
-  { key: "teams", label: "Teams", icon: Users, activeColor: "#3b82f6" },
-  { key: "shelters", label: "Shelters", icon: Building2, activeColor: "#10b981" },
-  { key: "zones", label: "Zones", icon: Square, activeColor: "#60a5fa" },
+  { key: "incidents", label: "Incidents", icon: AlertTriangle, activeColor: "#fb7185" },
+  { key: "teams", label: "Teams", icon: Users, activeColor: "#818cf8" },
+  { key: "shelters", label: "Shelters", icon: Building2, activeColor: "#34d399" },
+  { key: "zones", label: "Zones", icon: Square, activeColor: "#c084fc" },
 ];
-
-function DonutGauge({
-  value,
-  max = 100,
-  label,
-  sublabel,
-  color = "#0ea5e9",
-  size = 78,
-}: {
-  value: number;
-  max?: number;
-  label: string;
-  sublabel: string;
-  color?: string;
-  size?: number;
-}) {
-  const strokeWidth = 7;
-  const radius = (size - strokeWidth) / 2;
-  const circumference = 2 * Math.PI * radius;
-  const pct = max > 0 ? Math.max(0, Math.min(1, value / max)) : 0;
-  const dashOffset = circumference * (1 - pct);
-
-  return (
-    <div className="tactical-donut" style={{ width: size, height: size }}>
-      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
-        <circle
-          cx={size / 2}
-          cy={size / 2}
-          r={radius}
-          fill="none"
-          stroke="rgba(56, 189, 248, 0.14)"
-          strokeWidth={strokeWidth}
-        />
-        <circle
-          cx={size / 2}
-          cy={size / 2}
-          r={radius}
-          fill="none"
-          stroke={color}
-          strokeWidth={strokeWidth}
-          strokeLinecap="round"
-          strokeDasharray={circumference}
-          strokeDashoffset={dashOffset}
-          transform={`rotate(-90 ${size / 2} ${size / 2})`}
-          style={{ filter: `drop-shadow(0 0 6px ${color}80)` }}
-        />
-      </svg>
-      <div className="tactical-donut-center">
-        <span className="tactical-donut-val">{label}</span>
-        <span className="tactical-donut-sub">{sublabel}</span>
-      </div>
-    </div>
-  );
-}
 
 export default function OverviewWorkspace({
   scenario,
@@ -216,15 +166,22 @@ export default function OverviewWorkspace({
       {/* Compact Command Strip */}
       <div className="cockpit-top-strip">
         <div className="cockpit-title-group">
-          <h2 className="cockpit-title">Command Overview — Live Situational Cockpit</h2>
-          <span className="cockpit-subtitle">
+          <div className="cockpit-kicker-row">
+            <span className="live-beacon-dot" />
+            <span className="cockpit-kicker">LIVE SITUATIONAL COCKPIT</span>
+          </div>
+          <h2 className="cockpit-title">Command Overview</h2>
+          <span className="cockpit-subtitle mono-tabular">
             {metadata.area_name} · {metadata.node_count.toLocaleString()} nodes ·{" "}
             {metadata.edge_count.toLocaleString()} OSM segments
           </span>
         </div>
 
         <div className="cockpit-actions">
-          <button className="btn btn-sm btn-primary" onClick={() => onNavigate("intake")}>
+          <button
+            className="btn btn-sm btn-primary cyber-shimmer-btn"
+            onClick={() => onNavigate("intake")}
+          >
             <FilePlus size={13} />
             <span>Intake Incident</span>
           </button>
@@ -232,7 +189,7 @@ export default function OverviewWorkspace({
             <ShieldAlert size={13} />
             <span>{gaps ? "Re-Analyze Gaps" : "Analyze Gaps"}</span>
           </button>
-          <button className="btn btn-sm btn-secondary" onClick={onRunAllocation} disabled={busy}>
+          <button className="btn btn-sm btn-accent-violet" onClick={onRunAllocation} disabled={busy}>
             <Cpu size={13} />
             <span>{allocation ? "Re-Run OR-Tools" : "Run OR-Tools"}</span>
           </button>
@@ -243,7 +200,7 @@ export default function OverviewWorkspace({
         </div>
       </div>
 
-      {/* Main 2-Region Grid: Center Map Viewport + Right 3 Telemetry Cards */}
+      {/* Main 2-Region Grid: Center Map Viewport + Right 3D & Telemetry Stack */}
       <div className="cockpit-main-grid">
         {/* Center Tactical Map Panel */}
         <div className="cmd-card cockpit-map-panel">
@@ -251,7 +208,7 @@ export default function OverviewWorkspace({
           <div className="cockpit-map-toolbar">
             <div className="cockpit-layer-group" role="toolbar" aria-label="Map layers">
               <span className="cockpit-layer-prefix">
-                <Layers size={12} />
+                <Layers size={12} className="text-cyan" />
                 <span>Layers</span>
               </span>
               {LAYER_ITEMS.map(({ key, label, icon: Icon, activeColor }) => {
@@ -272,32 +229,38 @@ export default function OverviewWorkspace({
               })}
             </div>
 
-            {activeRoute && (() => {
-              const activeDispatch =
-                assignmentDispatchStates[getAssignmentKey(activeRoute.team_id, activeRoute.incident_id)];
-              const routeBadge = activeDispatch
-                ? activeDispatch.arrived
-                  ? "Arrived"
-                  : `ETA ${formatEta(activeDispatch.remainingEtaSec)}`
-                : activeRoute.reachable
-                ? formatDuration(activeRoute.current_travel_time_sec ?? 0)
-                : "Blocked";
-              return (
-                <div className="cockpit-route-pill">
-                  <span>
-                    <strong>{activeRoute.team_name.split(" ")[0]}</strong> →{" "}
-                    <strong>{activeRoute.incident_id.toUpperCase()}</strong> ({routeBadge})
-                  </span>
-                  <button
-                    className="pill-clear-btn"
-                    onClick={onClearActiveRoute}
-                    title="Clear highlighted route"
-                  >
-                    <X size={12} />
-                  </button>
-                </div>
-              );
-            })()}
+            {activeRoute &&
+              (() => {
+                const activeDispatch =
+                  assignmentDispatchStates[
+                    getAssignmentKey(activeRoute.team_id, activeRoute.incident_id)
+                  ];
+                const routeBadge = activeDispatch
+                  ? activeDispatch.arrived
+                    ? "Arrived"
+                    : `ETA ${formatEta(activeDispatch.remainingEtaSec)}`
+                  : activeRoute.reachable
+                  ? formatDuration(activeRoute.current_travel_time_sec ?? 0)
+                  : "Blocked";
+                return (
+                  <div className="cockpit-route-pill">
+                    <span>
+                      <strong>{activeRoute.team_name.split(" ")[0]}</strong> →{" "}
+                      <strong className="mono-tabular">
+                        {activeRoute.incident_id.toUpperCase()}
+                      </strong>{" "}
+                      ({routeBadge})
+                    </span>
+                    <button
+                      className="pill-clear-btn"
+                      onClick={onClearActiveRoute}
+                      title="Clear highlighted route"
+                    >
+                      <X size={12} />
+                    </button>
+                  </div>
+                );
+              })()}
           </div>
 
           {/* Floating Road Disruption Card when a road is clicked */}
@@ -316,7 +279,7 @@ export default function OverviewWorkspace({
                   <X size={13} />
                 </button>
               </div>
-              <div className="floating-road-meta">
+              <div className="floating-road-meta mono-tabular">
                 {selectedRoad.length_m}m ·{" "}
                 <strong>
                   {selectedRoad.status === "blocked"
@@ -382,78 +345,111 @@ export default function OverviewWorkspace({
           </div>
         </div>
 
-        {/* Right Telemetry Stack (3 Cards) */}
+        {/* Right Telemetry Stack (Interactive 3D Radar + Readiness & Severity + Shelters) */}
         <div className="cockpit-right-stack">
-          {/* Card 1: Network & Operational Readiness Donut */}
-          <div className="cmd-card cockpit-tele-card">
+          {/* Card 1: Interactive 3D Spatial Sector Radar */}
+          <TiltCard className="cmd-card cockpit-radar-card" intensity={3.5} glowColor="cyan">
+            <HolographicRadar3D
+              bbox={metadata.bbox}
+              incidents={incidents}
+              teams={teams}
+              shelters={shelters}
+              onSelectIncidentFilter={(urgency) => handleFilterAndNavigate(urgency)}
+            />
+          </TiltCard>
+
+          {/* Card 2: Operational Readiness & Severity Matrix */}
+          <TiltCard className="cmd-card cockpit-tele-card" intensity={4.5} glowColor="violet">
             <div className="cmd-card-header">
-              <span className="cmd-card-title">Operational Readiness</span>
+              <span className="cmd-card-title">Readiness &amp; Severity</span>
               <button
                 className="cmd-card-link"
                 onClick={() => handleFilterAndNavigate("all")}
                 title="Open Operations"
               >
-                <ArrowUpRight size={14} />
+                Queue (<AnimatedNumber value={incidents.length} />) <ArrowUpRight size={13} />
               </button>
             </div>
+
             <div className="tele-donut-row">
-              <DonutGauge
+              <TacticalGauge3D
                 value={roadOperationalPct}
                 label={`${roadOperationalPct}%`}
                 sublabel="Roads Open"
-                color={metadata.disrupted_edge_count > 0 ? "#f59e0b" : "#0ea5e9"}
+                accentFrom={metadata.disrupted_edge_count > 0 ? "#fbbf24" : "#22d3ee"}
+                accentTo={metadata.disrupted_edge_count > 0 ? "#f97316" : "#818cf8"}
+                size={76}
               />
               <div className="tele-kpis-grid">
                 <div className="tele-kpi">
-                  <span className="tele-kpi-label">Verified Inc.</span>
-                  <span className="tele-kpi-val">
-                    {verifiedCount}
+                  <span className="tele-kpi-label">Verified</span>
+                  <span className="tele-kpi-val mono-tabular">
+                    <AnimatedNumber value={verifiedCount} />
                     <small>/{incidents.length}</small>
                   </span>
                 </div>
                 <div className="tele-kpi">
                   <span className="tele-kpi-label">Avail. Teams</span>
-                  <span className="tele-kpi-val">
-                    {availableTeams.length}
+                  <span className="tele-kpi-val mono-tabular">
+                    <AnimatedNumber value={availableTeams.length} />
                     <small>/{teams.length}</small>
                   </span>
                 </div>
                 <div className="tele-kpi">
                   <span className="tele-kpi-label">Disrupted</span>
-                  <span className={`tele-kpi-val ${metadata.disrupted_edge_count > 0 ? "text-amber" : "text-green"}`}>
-                    {metadata.disrupted_edge_count}
+                  <span
+                    className={`tele-kpi-val mono-tabular ${
+                      metadata.disrupted_edge_count > 0 ? "text-amber" : "text-green"
+                    }`}
+                  >
+                    <AnimatedNumber value={metadata.disrupted_edge_count} />
                   </span>
                 </div>
                 <div className="tele-kpi">
                   <span className="tele-kpi-label">Pending Pin</span>
-                  <span className={`tele-kpi-val ${unverifiedCount > 0 ? "text-amber" : "text-green"}`}>
-                    {unverifiedCount}
+                  <span
+                    className={`tele-kpi-val mono-tabular ${
+                      unverifiedCount > 0 ? "text-amber" : "text-green"
+                    }`}
+                  >
+                    <AnimatedNumber value={unverifiedCount} />
                   </span>
                 </div>
               </div>
             </div>
-          </div>
-
-          {/* Card 2: Incidents by Severity Bar Chart */}
-          <div className="cmd-card cockpit-tele-card">
-            <div className="cmd-card-header">
-              <span className="cmd-card-title">Incidents by Severity</span>
-              <button
-                className="cmd-card-link"
-                onClick={() => handleFilterAndNavigate("all")}
-              >
-                Queue ({incidents.length}) <ArrowUpRight size={13} />
-              </button>
-            </div>
 
             <div className="tactical-bars-row">
               {[
-                { key: "critical" as const, label: "CRIT", count: criticalCount, color: "#ef4444" },
-                { key: "high" as const, label: "HIGH", count: highCount, color: "#f97316" },
-                { key: "medium" as const, label: "MED", count: mediumCount, color: "#38bdf8" },
-                { key: "low" as const, label: "LOW", count: lowCount, color: "#22c55e" },
+                {
+                  key: "critical" as const,
+                  label: "CRIT",
+                  count: criticalCount,
+                  from: "#fb7185",
+                  to: "#be123c",
+                },
+                {
+                  key: "high" as const,
+                  label: "HIGH",
+                  count: highCount,
+                  from: "#fb923c",
+                  to: "#c2410c",
+                },
+                {
+                  key: "medium" as const,
+                  label: "MED",
+                  count: mediumCount,
+                  from: "#22d3ee",
+                  to: "#0284c7",
+                },
+                {
+                  key: "low" as const,
+                  label: "LOW",
+                  count: lowCount,
+                  from: "#34d399",
+                  to: "#059669",
+                },
               ].map((bar) => {
-                const heightPct = Math.max(12, Math.round((bar.count / maxSeverityCount) * 100));
+                const heightPct = Math.max(14, Math.round((bar.count / maxSeverityCount) * 100));
                 return (
                   <button
                     key={bar.key}
@@ -462,14 +458,14 @@ export default function OverviewWorkspace({
                     onClick={() => handleFilterAndNavigate(bar.key)}
                     title={`Filter ${bar.key} incidents in Operations`}
                   >
-                    <span className="tactical-bar-count">{bar.count}</span>
+                    <span className="tactical-bar-count mono-tabular">{bar.count}</span>
                     <div className="tactical-bar-track">
                       <div
                         className="tactical-bar-fill"
                         style={{
                           height: `${heightPct}%`,
-                          background: `linear-gradient(180deg, ${bar.color}, ${bar.color}55)`,
-                          boxShadow: `0 0 12px ${bar.color}40`,
+                          background: `linear-gradient(180deg, ${bar.from}, ${bar.to})`,
+                          boxShadow: `0 0 14px ${bar.from}55`,
                         }}
                       />
                     </div>
@@ -478,46 +474,40 @@ export default function OverviewWorkspace({
                 );
               })}
             </div>
-
-            <div className="tele-mini-list">
-              {incidents.slice(0, 2).map((inc) => (
-                <div key={inc.id} className="tele-mini-row">
-                  <span className="tele-mini-id">{inc.id.toUpperCase()}</span>
-                  <span className="tele-mini-hint">{inc.location_hint}</span>
-                  <span className={`badge badge-${inc.urgency}`}>{inc.urgency}</span>
-                </div>
-              ))}
-            </div>
-          </div>
+          </TiltCard>
 
           {/* Card 3: Shelter Occupancy Donut & Breakdown */}
-          <div className="cmd-card cockpit-tele-card">
+          <TiltCard className="cmd-card cockpit-tele-card" intensity={4.5} glowColor="emerald">
             <div className="cmd-card-header">
               <span className="cmd-card-title">Shelter Capacity</span>
-              <span className="cmd-card-meta">
+              <span className="cmd-card-meta mono-tabular">
                 {totalShelterOccupancy}/{totalShelterCapacity}
               </span>
             </div>
             <div className="tele-shelter-layout">
-              <DonutGauge
+              <TacticalGauge3D
                 value={shelterOccupancyPct}
                 label={`${shelterOccupancyPct}%`}
                 sublabel="Occupied"
-                color="#10b981"
+                accentFrom="#34d399"
+                accentTo="#22d3ee"
                 size={72}
               />
               <div className="tele-shelter-bars">
                 {shelters.slice(0, 3).map((sh) => {
-                  const pct = sh.capacity > 0 ? Math.round((sh.simulated_occupancy / sh.capacity) * 100) : 0;
+                  const pct =
+                    sh.capacity > 0 ? Math.round((sh.simulated_occupancy / sh.capacity) * 100) : 0;
                   return (
                     <div key={sh.id} className="shelter-bar-item">
                       <div className="shelter-bar-top">
-                        <span className="shelter-bar-name">{sh.name.replace(" (Simulated)", "")}</span>
-                        <span className="shelter-bar-pct">{pct}%</span>
+                        <span className="shelter-bar-name">
+                          {sh.name.replace(" (Simulated)", "")}
+                        </span>
+                        <span className="shelter-bar-pct mono-tabular">{pct}%</span>
                       </div>
                       <div className="progress-bar-wrap">
                         <div
-                          className="progress-bar-fill fill-sky"
+                          className="progress-bar-fill fill-cyber-mint"
                           style={{ width: `${Math.min(100, pct)}%` }}
                         />
                       </div>
@@ -526,16 +516,16 @@ export default function OverviewWorkspace({
                 })}
               </div>
             </div>
-          </div>
+          </TiltCard>
         </div>
       </div>
 
       {/* Bottom 4-Card Analytical Deck */}
       <div className="cockpit-bottom-grid">
         {/* Bottom Card 1: Route Simulation Health */}
-        <div className="cmd-card cockpit-bottom-card">
+        <TiltCard className="cmd-card cockpit-bottom-card" intensity={4} glowColor="cyan">
           <div className="cmd-card-header">
-            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <div className="card-title-with-info">
               <span className="cmd-card-title">Route Simulation</span>
               <InfoButton
                 title="Route Simulation (Network Reachability)"
@@ -559,40 +549,47 @@ export default function OverviewWorkspace({
           </div>
           {simulation ? (
             <div className="bottom-sim-body">
-              <DonutGauge
+              <TacticalGauge3D
                 value={reachabilityPct}
                 label={`${reachabilityPct}%`}
                 sublabel="Reachable"
-                color={simulation.unreachable_pairs > 0 ? "#f59e0b" : "#0ea5e9"}
-                size={74}
+                accentFrom={simulation.unreachable_pairs > 0 ? "#fbbf24" : "#22d3ee"}
+                accentTo={simulation.unreachable_pairs > 0 ? "#fb7185" : "#a855f7"}
+                size={72}
               />
               <div className="bottom-sim-stats">
                 <div className="bottom-stat-line">
                   <span>Reachable Pairs</span>
-                  <strong className="text-green">{simulation.reachable_pairs}</strong>
+                  <strong className="text-green mono-tabular">
+                    <AnimatedNumber value={simulation.reachable_pairs} />
+                  </strong>
                 </div>
                 <div className="bottom-stat-line">
                   <span>Unreachable</span>
-                  <strong className="text-red">{simulation.unreachable_pairs}</strong>
+                  <strong className="text-red mono-tabular">
+                    <AnimatedNumber value={simulation.unreachable_pairs} />
+                  </strong>
                 </div>
                 <div className="bottom-stat-line">
                   <span>Delayed / Detour</span>
-                  <strong className="text-amber">{simulation.delayed_or_detoured_pairs}</strong>
+                  <strong className="text-amber mono-tabular">
+                    <AnimatedNumber value={simulation.delayed_or_detoured_pairs} />
+                  </strong>
                 </div>
               </div>
             </div>
           ) : (
             <div className="bottom-empty">
-              <Radio size={18} className="text-muted" />
+              <Radio size={18} className="text-cyan" />
               <span>Ready — click Simulate to test road reachability</span>
             </div>
           )}
-        </div>
+        </TiltCard>
 
         {/* Bottom Card 2: Live 5-Team Rescue Fleet Status */}
-        <div className="cmd-card cockpit-bottom-card">
+        <TiltCard className="cmd-card cockpit-bottom-card" intensity={4} glowColor="violet">
           <div className="cmd-card-header">
-            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <div className="card-title-with-info">
               <span className="cmd-card-title">Rescue Fleet ({teams.length})</span>
               <InfoButton
                 title="Live Rescue Fleet Status"
@@ -604,7 +601,7 @@ export default function OverviewWorkspace({
                 ]}
               />
             </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <div className="fleet-header-actions">
               {(() => {
                 const arrivedIncidentIds = Object.values(assignmentDispatchStates)
                   .filter((s) => s.kind === "incident" && s.arrived)
@@ -628,7 +625,8 @@ export default function OverviewWorkspace({
               </button>
             </div>
           </div>
-          <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+
+          <div className="fleet-compact-list">
             {teams.map((t) => {
               const teamLegs = dispatchLegs.filter((l) => l.teamId === t.id);
               const incidentLegs = teamLegs.filter((l) => l.kind === "incident");
@@ -680,27 +678,17 @@ export default function OverviewWorkspace({
               }
 
               return (
-                <div
-                  key={t.id}
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    fontSize: 11,
-                    gap: 6,
-                  }}
-                >
-                  <span style={{ color: "#e2e8f0", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                    {t.name.split(" ")[0]} ({t.capacity} cap)
+                <div key={t.id} className="fleet-compact-row">
+                  <span className="fleet-compact-name">
+                    {t.name.split(" ")[0]} <small className="mono-tabular">({t.capacity})</small>
                   </span>
-                  <div style={{ display: "flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
-                    <span className={`badge ${badgeCls}`} style={{ fontSize: 9 }}>
+                  <div className="fleet-compact-badges">
+                    <span className={`badge badge-mini mono-tabular ${badgeCls}`}>
                       {statusLabel}
                     </span>
                     {arrivedIncIdsForTeam.length > 0 && (
                       <button
-                        className="btn btn-xs btn-secondary"
-                        style={{ padding: "1px 6px", fontSize: 9 }}
+                        className="btn btn-xs btn-secondary btn-mini-resolve"
                         disabled={busy}
                         onClick={() => onResolveIncidents(arrivedIncIdsForTeam)}
                         title={`Resolve ${arrivedIncIdsForTeam.map((i) => i.toUpperCase()).join(", ")}`}
@@ -713,12 +701,12 @@ export default function OverviewWorkspace({
               );
             })}
           </div>
-        </div>
+        </TiltCard>
 
         {/* Bottom Card 3: OR-Tools Allocation & Team Resources */}
-        <div className="cmd-card cockpit-bottom-card">
+        <TiltCard className="cmd-card cockpit-bottom-card" intensity={4} glowColor="violet">
           <div className="cmd-card-header">
-            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <div className="card-title-with-info">
               <span className="cmd-card-title">OR-Tools Dispatch</span>
               <InfoButton
                 title="OR-Tools Resource Allocation & Dispatch"
@@ -743,13 +731,13 @@ export default function OverviewWorkspace({
             <div className="alloc-bar-group">
               <div className="alloc-bar-row">
                 <span>Available Fleet</span>
-                <strong>
+                <strong className="mono-tabular">
                   {availableTeams.length}/{teams.length} ({totalTeamCapacity} cap)
                 </strong>
               </div>
               <div className="progress-bar-wrap">
                 <div
-                  className="progress-bar-fill fill-sky"
+                  className="progress-bar-fill fill-cyber-cyan"
                   style={{
                     width: `${teams.length > 0 ? (availableTeams.length / teams.length) * 100 : 0}%`,
                   }}
@@ -761,17 +749,21 @@ export default function OverviewWorkspace({
               <div className="bottom-sim-stats">
                 <div className="bottom-stat-line">
                   <span>Assigned Incidents</span>
-                  <strong className="text-sky">{allocation.optimised.total_assigned}</strong>
+                  <strong className="text-cyan mono-tabular">
+                    <AnimatedNumber value={allocation.optimised.total_assigned} />
+                  </strong>
                 </div>
                 <div className="bottom-stat-line">
                   <span>Travel Time Saved</span>
-                  <strong className="text-green">
+                  <strong className="text-green mono-tabular">
                     {formatDuration(allocation.comparison.travel_time_saved_sec)}
                   </strong>
                 </div>
                 <div className="bottom-stat-line">
                   <span>Priority Covered</span>
-                  <strong>{allocation.optimised.total_priority_covered}</strong>
+                  <strong className="mono-tabular">
+                    <AnimatedNumber value={allocation.optimised.total_priority_covered} />
+                  </strong>
                 </div>
               </div>
             ) : (
@@ -780,7 +772,7 @@ export default function OverviewWorkspace({
                   Assigns rafts, ambulances &amp; trucks to verified incidents.
                 </span>
                 <button
-                  className="btn btn-xs btn-primary"
+                  className="btn btn-xs btn-accent-violet"
                   onClick={onRunAllocation}
                   disabled={busy}
                 >
@@ -790,12 +782,12 @@ export default function OverviewWorkspace({
               </div>
             )}
           </div>
-        </div>
+        </TiltCard>
 
         {/* Bottom Card 4: Coverage Gaps (FR-04) */}
-        <div className="cmd-card cockpit-bottom-card">
+        <TiltCard className="cmd-card cockpit-bottom-card" intensity={4} glowColor="amber">
           <div className="cmd-card-header">
-            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <div className="card-title-with-info">
               <span className="cmd-card-title">Coverage Gaps</span>
               <InfoButton
                 title="Potential Underserved-Area Detection"
@@ -816,12 +808,12 @@ export default function OverviewWorkspace({
           </div>
 
           {gaps ? (
-            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            <div className="gaps-compact-body">
               <div className="gap-chips-compact">
                 {gaps.zones.slice(0, 4).map((z) => (
                   <span
                     key={z.id}
-                    className={`badge ${
+                    className={`badge mono-tabular ${
                       z.gap_level === "high"
                         ? "badge-critical"
                         : z.gap_level === "moderate"
@@ -838,7 +830,7 @@ export default function OverviewWorkspace({
               </span>
             </div>
           ) : (
-            <div className="bottom-cta-row" style={{ marginTop: "auto" }}>
+            <div className="bottom-cta-row bottom-cta-push">
               <span className="text-muted text-xs">
                 {zones.length} zones ready for deficit &amp; uncertainty scoring.
               </span>
@@ -852,7 +844,7 @@ export default function OverviewWorkspace({
               </button>
             </div>
           )}
-        </div>
+        </TiltCard>
       </div>
     </div>
   );

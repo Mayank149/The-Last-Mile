@@ -154,10 +154,10 @@ interface MapViewProps {
 }
 
 const URGENCY_COLORS: Record<string, string> = {
-  critical: "#ef4444",
-  high: "#f97316",
-  medium: "#eab308",
-  low: "#22c55e",
+  critical: "#fb7185",
+  high: "#fb923c",
+  medium: "#facc15",
+  low: "#34d399",
 };
 
 function getTeamVehicleSpec(teamName: string, capabilities: string[] = []): {
@@ -399,10 +399,10 @@ export default function MapView({
       const color = isSelected
         ? "#e879f9"
         : edge.status === "blocked"
-        ? "#ef4444"
+        ? "#fb7185"
         : edge.status === "degraded"
-        ? "#f59e0b"
-        : "#38bdf8";
+        ? "#fbbf24"
+        : "#22d3ee";
       const weight = isSelected ? 6 : edge.status === "open" ? 2.5 : 4.5;
       const opacity = isSelected ? 1.0 : edge.status === "open" ? 0.5 : 0.9;
 
@@ -922,108 +922,35 @@ export default function MapView({
 
   return (
     <div className="map-container">
-      <style>{`
-        .map-container .leaflet-top.leaflet-right {
-          top: 16px;
-          right: 16px;
-          display: flex;
-          flex-direction: column;
-          align-items: flex-end;
-          gap: 6px;
-        }
-
-        .map-container .leaflet-control-zoom.leaflet-bar {
-          background: rgba(15, 23, 42, 0.88);
-          backdrop-filter: blur(16px) saturate(180%);
-          -webkit-backdrop-filter: blur(16px) saturate(180%);
-          border: 1px solid rgba(255, 255, 255, 0.1);
-          border-radius: 12px;
-          padding: 3px;
-          display: flex;
-          flex-direction: column;
-          gap: 3px;
-          box-shadow: 0 12px 30px -4px rgba(0, 0, 0, 0.45), 0 4px 12px -2px rgba(0, 0, 0, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.08);
-          overflow: hidden;
-          margin: 0;
-        }
-
-        .map-container .leaflet-control-zoom.leaflet-bar a {
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          width: 34px;
-          height: 34px;
-          line-height: 34px;
-          background: rgba(30, 41, 59, 0.45);
-          color: #cbd5e1;
-          font-size: 16px;
-          font-weight: 500;
-          text-decoration: none;
-          border: 1px solid rgba(255, 255, 255, 0.06);
-          border-radius: 8px;
-          transition: all 0.15s cubic-bezier(0.4, 0, 0.2, 1);
-          cursor: pointer;
-          user-select: none;
-        }
-
-        .map-container .leaflet-control-zoom.leaflet-bar a:hover {
-          background: rgba(51, 65, 85, 0.7);
-          border-color: rgba(255, 255, 255, 0.18);
-          color: #38bdf8;
-          transform: translateY(-1px);
-          box-shadow: 0 3px 8px rgba(0, 0, 0, 0.25);
-        }
-
-        .map-container .leaflet-control-zoom.leaflet-bar a:active {
-          background: rgba(15, 23, 42, 0.95);
-          transform: translateY(0);
-          color: #ffffff;
-        }
-
-        .map-container .leaflet-control-zoom.leaflet-bar a.leaflet-disabled {
-          background: rgba(15, 23, 42, 0.4);
-          color: #475569;
-          cursor: not-allowed;
-          border-color: rgba(255, 255, 255, 0.03);
-          transform: none;
-          box-shadow: none;
-        }
-
-        .map-container .leaflet-control-zoom.leaflet-bar a svg {
-          display: block;
-          stroke: currentColor;
-          transition: stroke 0.15s ease;
-        }
-      `}</style>
-      <div ref={containerRef} style={{ height: "100%", width: "100%" }} />
+      <div ref={containerRef} className="map-leaflet-mount" />
       <div className="map-legend">
-        <strong>Map Legend (Synthetic Overlay)</strong>
+        <strong>Tactical Legend (Synthetic Overlay)</strong>
         <div className="legend-item">
-          <span className="dot dot-animated" style={{ background: "#ef4444" }} /> Critical Incident
+          <span className="dot dot-animated" style={{ background: "#fb7185" }} /> Critical Incident
         </div>
         <div className="legend-item">
-          <span className="dot dot-animated" style={{ background: "#f97316" }} /> High Incident
+          <span className="dot dot-animated" style={{ background: "#fb923c" }} /> High Incident
         </div>
         <div className="legend-item">
-          <span className="dot" style={{ background: "#eab308" }} /> Medium Incident
+          <span className="dot" style={{ background: "#facc15" }} /> Medium Incident
         </div>
         <div className="legend-item">
-          <span className="dot" style={{ background: "#22c55e" }} /> Low Incident
+          <span className="dot" style={{ background: "#34d399" }} /> Low Incident
         </div>
         <div className="legend-item">
-          <span className="dot" style={{ background: "#3b82f6" }} /> Rescue Team
+          <span className="dot" style={{ background: "#818cf8" }} /> Rescue Team
         </div>
         <div className="legend-item">
-          <span className="dot" style={{ background: "#10b981" }} /> Shelter (Simulated)
+          <span className="dot" style={{ background: "#34d399" }} /> Shelter (Simulated)
         </div>
         <div className="legend-item">
-          <span className="dot" style={{ background: "#38bdf8" }} /> OSM Road Segment
+          <span className="dot" style={{ background: "#22d3ee" }} /> OSM Road Segment
         </div>
         {animationRoutes.length > 0 && (
           <>
             <div className="legend-divider" />
             <div className="legend-item">
-              <span className="dot dot-animated" style={{ background: "#22c55e" }} /> Team In Motion (Sim)
+              <span className="dot dot-animated" style={{ background: "#34d399" }} /> Team In Motion (Sim)
             </div>
             <div className="legend-item">
               <span className="dot dot-animated" style={{ background: "#a855f7" }} /> Team In Motion (Alloc)

@@ -6,7 +6,7 @@ import {
   LayoutDashboard,
   Map,
   Radio,
-  ExternalLink,
+  Cpu,
 } from "lucide-react";
 import type { WorkspaceId } from "../types/domain";
 
@@ -45,38 +45,38 @@ export default function Navigation({
   const items: NavItem[] = [
     {
       id: "overview",
-      label: "Overview",
-      description: "Command & Live KPIs",
+      label: "Command Cockpit",
+      description: "3D Sector & Live KPIs",
       icon: LayoutDashboard,
-      badge: `${totalIncidentCount} inc.`,
-      badgeType: "neutral",
+      badge: `${totalIncidentCount}`,
+      badgeType: "info",
     },
     {
       id: "operations",
       label: "Operations",
       description: "Roads & Simulation",
       icon: Radio,
-      badge: disruptedRoadCount > 0 ? `${disruptedRoadCount} blocked` : null,
+      badge: disruptedRoadCount > 0 ? `${disruptedRoadCount} alert` : null,
       badgeType: "warning",
     },
     {
       id: "intake",
       label: "Incident Intake",
-      description: "FR-01 Emergency Reports",
+      description: "FR-01 AI Triage",
       icon: FileText,
-      badge: unverifiedIncidentCount > 0 ? `${unverifiedIncidentCount} pending` : null,
+      badge: unverifiedIncidentCount > 0 ? `${unverifiedIncidentCount} pin` : null,
       badgeType: "warning",
     },
     {
       id: "coverage-allocation",
-      label: "Coverage & Allocation",
-      description: "FR-04 Gaps & FR-05 OR-Tools",
+      label: "Gaps & OR-Tools",
+      description: "FR-04 & FR-05 Solver",
       icon: Layers,
     },
     {
       id: "map",
-      label: "Map View",
-      description: "Geospatial Canvas",
+      label: "Tactical Map",
+      description: "Full Geospatial HUD",
       icon: Map,
     },
   ];
@@ -88,7 +88,6 @@ export default function Navigation({
 
   return (
     <>
-      {/* Mobile Backdrop */}
       {mobileOpen && <div className="nav-mobile-backdrop" onClick={onCloseMobile} />}
 
       <nav
@@ -98,14 +97,14 @@ export default function Navigation({
         aria-label="Application Workspaces"
       >
         <div className="nav-header">
-          {!collapsed && <span className="nav-header-label">WORKSPACES</span>}
+          {!collapsed && <span className="nav-header-label">SYSTEM MODULES</span>}
           <button
             className="nav-collapse-btn"
             onClick={onToggleCollapse}
             title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
             aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
           >
-            {collapsed ? <ChevronRight size={16} /> : <ChevronLeft size={16} />}
+            {collapsed ? <ChevronRight size={15} /> : <ChevronLeft size={15} />}
           </button>
         </div>
 
@@ -122,8 +121,7 @@ export default function Navigation({
                 aria-current={isActive ? "page" : undefined}
               >
                 <div className="nav-item-icon-wrap">
-                  <Icon size={18} className="nav-item-icon" />
-                  {isActive && <div className="nav-item-active-dot" />}
+                  <Icon size={17} className="nav-item-icon" />
                 </div>
 
                 {!collapsed && (
@@ -131,7 +129,9 @@ export default function Navigation({
                     <div className="nav-item-title-row">
                       <span className="nav-item-label">{item.label}</span>
                       {item.badge && (
-                        <span className={`nav-item-badge badge-${item.badgeType ?? "neutral"}`}>
+                        <span
+                          className={`nav-item-badge mono-tabular badge-${item.badgeType ?? "neutral"}`}
+                        >
                           {item.badge}
                         </span>
                       )}
@@ -148,11 +148,14 @@ export default function Navigation({
           <div className="nav-footer">
             <div className="nav-footer-card">
               <div className="nav-footer-title">
-                <span>OSMnx Graph</span>
-                <ExternalLink size={12} className="text-muted" />
+                <span className="nav-footer-title-left">
+                  <span className="live-beacon-dot" />
+                  <span>OSMnx Graph</span>
+                </span>
+                <Cpu size={12} className="text-violet" />
               </div>
               <div className="nav-footer-sub">
-                Bengaluru · Koramangala &amp; Ejipura bounding box
+                Bengaluru · Koramangala &amp; Ejipura
               </div>
             </div>
           </div>

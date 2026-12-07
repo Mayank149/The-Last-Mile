@@ -7,6 +7,8 @@ import {
   Sliders,
   Users,
 } from "lucide-react";
+import AnimatedNumber from "../ui/AnimatedNumber";
+import TiltCard from "../ui/TiltCard";
 import {
   formatDuration,
   formatEta,
@@ -114,14 +116,19 @@ export default function OperationsWorkspace({
       {/* Workspace Header */}
       <div className="workspace-header">
         <div>
-          <h2 className="workspace-title">Operations &amp; Road Disruption Simulation</h2>
+          <span className="workspace-kicker">TACTICAL OPERATIONS</span>
+          <h2 className="workspace-title">Road Disruptions &amp; Response Queues</h2>
           <p className="workspace-subtitle">
-            Manage simulated flood disruptions, evaluate shortest paths vs baseline, and oversee response queues
+            Manage simulated flood disruptions, evaluate shortest paths vs baseline, and oversee field dispatch
           </p>
         </div>
         <div className="workspace-header-actions">
-          <button className="btn btn-primary" onClick={onRunSimulation} disabled={busy}>
-            <Play size={14} />
+          <button
+            className="btn btn-primary cyber-shimmer-btn"
+            onClick={onRunSimulation}
+            disabled={busy}
+          >
+            <Play size={14} className={busy ? "spin-icon" : ""} />
             <span>{busy ? "Simulating..." : "Simulate Routes"}</span>
           </button>
           <button className="btn btn-secondary" onClick={() => onNavigate("map")}>
@@ -136,7 +143,7 @@ export default function OperationsWorkspace({
         {/* Left Column: Road Disruptions & Route Simulation */}
         <div className="operations-column">
           {/* Selected Road Inspector Card */}
-          <div className="card">
+          <TiltCard className="card" intensity={2.5} glowColor="cyan">
             <div className="card-header-row">
               <h3 className="card-title">Road Disruption Controller</h3>
               {selectedRoad && (
@@ -172,15 +179,17 @@ export default function OperationsWorkspace({
                 <div className="road-metrics-row">
                   <div className="road-metric">
                     <span className="road-metric-label">Segment Length</span>
-                    <span className="road-metric-val">{selectedRoad.length_m} m</span>
+                    <span className="road-metric-val mono-tabular">{selectedRoad.length_m} m</span>
                   </div>
                   <div className="road-metric">
                     <span className="road-metric-label">Base Travel Time</span>
-                    <span className="road-metric-val">{selectedRoad.base_travel_time_sec} s</span>
+                    <span className="road-metric-val mono-tabular">
+                      {selectedRoad.base_travel_time_sec} s
+                    </span>
                   </div>
                   <div className="road-metric">
                     <span className="road-metric-label">Effective Time</span>
-                    <span className="road-metric-val">
+                    <span className="road-metric-val mono-tabular">
                       {selectedRoad.status === "blocked"
                         ? "BLOCKED (∞)"
                         : `${selectedRoad.effective_travel_time_sec} s`}
@@ -225,23 +234,26 @@ export default function OperationsWorkspace({
               </div>
             ) : (
               <div className="road-select-prompt">
-                <Sliders size={20} className="text-muted" />
+                <Sliders size={20} className="text-cyan" />
                 <p>
-                  Select a road from the list below or click any road segment on the <strong>Map</strong> to alter disruption status.
+                  Select a road from the directory below or click any road segment on the{" "}
+                  <strong>Map</strong> to alter disruption status.
                 </p>
                 {disruptedRoads.length > 0 && (
                   <div className="active-disruptions-hint">
-                    Currently <strong>{disruptedRoads.length}</strong> road segment(s) disrupted in this scenario.
+                    Currently <strong className="mono-tabular">{disruptedRoads.length}</strong> road segment(s) disrupted in this scenario.
                   </div>
                 )}
               </div>
             )}
-          </div>
+          </TiltCard>
 
           {/* Road Network Directory */}
           <div className="card">
             <div className="card-header-row">
-              <h3 className="card-title">Road Network Directory ({filteredRoads.length})</h3>
+              <h3 className="card-title">
+                Road Network Directory (<span className="mono-tabular">{filteredRoads.length}</span>)
+              </h3>
             </div>
 
             <div className="road-filter-bar">
@@ -296,7 +308,7 @@ export default function OperationsWorkspace({
                     >
                       <div className="road-item-left">
                         <div className="road-item-name">{road.name || "Unnamed Road"}</div>
-                        <div className="road-item-details">
+                        <div className="road-item-details mono-tabular">
                           <span>{road.road_type}</span> · <span>{road.length_m}m</span> ·{" "}
                           <span>Base: {road.base_travel_time_sec}s</span>
                         </div>
@@ -344,15 +356,21 @@ export default function OperationsWorkspace({
               <div>
                 <div className="sim-stats-grid">
                   <div className="sim-stat-box">
-                    <span className="sim-stat-val text-green">{simulation.reachable_pairs}</span>
+                    <span className="sim-stat-val text-green mono-tabular">
+                      <AnimatedNumber value={simulation.reachable_pairs} />
+                    </span>
                     <span className="sim-stat-label">Reachable</span>
                   </div>
                   <div className="sim-stat-box">
-                    <span className="sim-stat-val text-red">{simulation.unreachable_pairs}</span>
+                    <span className="sim-stat-val text-red mono-tabular">
+                      <AnimatedNumber value={simulation.unreachable_pairs} />
+                    </span>
                     <span className="sim-stat-label">Unreachable</span>
                   </div>
                   <div className="sim-stat-box">
-                    <span className="sim-stat-val text-amber">{simulation.delayed_or_detoured_pairs}</span>
+                    <span className="sim-stat-val text-amber mono-tabular">
+                      <AnimatedNumber value={simulation.delayed_or_detoured_pairs} />
+                    </span>
                     <span className="sim-stat-label">Delayed / Detoured</span>
                   </div>
                 </div>
@@ -369,7 +387,8 @@ export default function OperationsWorkspace({
                       >
                         <div className="sim-route-header">
                           <div className="sim-route-title">
-                            <strong>{r.team_name}</strong> → <strong>{r.incident_id.toUpperCase()}</strong>
+                            <strong>{r.team_name}</strong> →{" "}
+                            <strong className="mono-tabular">{r.incident_id.toUpperCase()}</strong>
                           </div>
                           <span
                             className={`badge ${
@@ -388,12 +407,14 @@ export default function OperationsWorkspace({
                           {r.reachable ? (
                             <span>
                               Modelled ETA:{" "}
-                              <strong>{formatDuration(r.current_travel_time_sec ?? 0)}</strong>{" "}
-                              <span className="text-muted">
+                              <strong className="mono-tabular">
+                                {formatDuration(r.current_travel_time_sec ?? 0)}
+                              </strong>{" "}
+                              <span className="text-muted mono-tabular">
                                 (Baseline: {formatDuration(r.baseline_travel_time_sec ?? 0)})
                               </span>
                               {r.delta_sec && r.delta_sec > 0 && (
-                                <span className="delta-tag text-amber">
+                                <span className="delta-tag text-amber mono-tabular">
                                   {" "}
                                   +{formatDuration(r.delta_sec)} delay
                                 </span>
@@ -423,7 +444,7 @@ export default function OperationsWorkspace({
               </div>
             ) : (
               <div className="empty-state-card">
-                <Play size={20} className="text-muted" />
+                <Play size={20} className="text-cyan" />
                 <p>Run simulation to compute Dijkstra shortest paths vs baseline.</p>
               </div>
             )}
@@ -435,7 +456,9 @@ export default function OperationsWorkspace({
           {/* Incidents Queue */}
           <div className="card">
             <div className="card-header-row">
-              <h3 className="card-title">Incidents Management Queue ({filteredIncidents.length})</h3>
+              <h3 className="card-title">
+                Incidents Management Queue (<span className="mono-tabular">{filteredIncidents.length}</span>)
+              </h3>
               <button
                 className="btn btn-sm btn-primary"
                 onClick={() => onNavigate("intake")}
@@ -473,15 +496,18 @@ export default function OperationsWorkspace({
             {/* Incidents List */}
             <div className="incidents-stack">
               {filteredIncidents.map((inc) => (
-                <div key={inc.id} className="incident-manage-card">
+                <div
+                  key={inc.id}
+                  className={`incident-manage-card incident-urgency-${inc.urgency}`}
+                >
                   <div className="incident-card-top">
                     <div className="incident-id-lockup">
-                      <span className="incident-id-badge">{inc.id.toUpperCase()}</span>
+                      <span className="incident-id-badge mono-tabular">{inc.id.toUpperCase()}</span>
                       <span className={`badge badge-${inc.urgency}`}>{inc.urgency}</span>
-                      <span className="badge badge-neutral">P{inc.priority_score}</span>
+                      <span className="badge badge-neutral mono-tabular">P{inc.priority_score}</span>
                     </div>
 
-                    <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    <div className="incident-status-badges">
                       {inc.status === "resolved" ? (
                         <span className="badge badge-ok">Resolved</span>
                       ) : inc.status === "assigned" ? (
@@ -492,13 +518,13 @@ export default function OperationsWorkspace({
                           inc.verification === "verified" ? "badge-ok" : "badge-warn"
                         }`}
                       >
-                        {inc.verification === "verified" ? "Verified Location" : "Unverified Location"}
+                        {inc.verification === "verified" ? "Verified" : "Unverified"}
                       </span>
                     </div>
                   </div>
 
                   <div className="incident-location-line">
-                    <MapPin size={13} className="text-muted flex-shrink-0" />
+                    <MapPin size={13} className="text-cyan flex-shrink-0" />
                     <span>{inc.location_hint}</span>
                   </div>
 
@@ -508,22 +534,20 @@ export default function OperationsWorkspace({
                       <strong>{inc.need_type}</strong>
                     </div>
                     <div>
-                      <span className="spec-label">Required Capability:</span>{" "}
+                      <span className="spec-label">Capability:</span>{" "}
                       <strong>{inc.required_capability}</strong>
                     </div>
                     <div>
                       <span className="spec-label">Demand:</span>{" "}
-                      <strong>{inc.estimated_demand} person(s)</strong>
+                      <strong className="mono-tabular">{inc.estimated_demand} person(s)</strong>
                     </div>
                     <div>
                       <span className="spec-label">Confidence:</span>{" "}
-                      <strong>{(inc.confidence * 100).toFixed(0)}%</strong>
+                      <strong className="mono-tabular">{(inc.confidence * 100).toFixed(0)}%</strong>
                     </div>
                   </div>
 
-                  <div className="incident-raw-quote">
-                    "{inc.original_message}"
-                  </div>
+                  <div className="incident-raw-quote">"{inc.original_message}"</div>
 
                   {inc.uncertainty_notes && (
                     <div className="uncertainty-callout">
@@ -532,7 +556,7 @@ export default function OperationsWorkspace({
                     </div>
                   )}
 
-                  <div className="incident-action-row" style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                  <div className="incident-action-row">
                     {inc.verification !== "verified" ? (
                       <button
                         className="btn btn-sm btn-warn w-full justify-center"
@@ -548,7 +572,9 @@ export default function OperationsWorkspace({
                           onClick={() => onNavigate("map")}
                         >
                           <MapPin size={13} />
-                          <span>Inspect on Map ({inc.coordinates?.lat}, {inc.coordinates?.lon})</span>
+                          <span className="mono-tabular">
+                            Inspect ({inc.coordinates?.lat}, {inc.coordinates?.lon})
+                          </span>
                         </button>
                         {inc.status !== "resolved" && onResolveIncidents && (
                           <button
@@ -570,7 +596,9 @@ export default function OperationsWorkspace({
           {/* Rescue Teams Deployment Status */}
           <div className="card">
             <div className="card-header-row">
-              <h3 className="card-title">Field Rescue Teams ({teams.length})</h3>
+              <h3 className="card-title">
+                Field Rescue Teams (<span className="mono-tabular">{teams.length}</span>)
+              </h3>
             </div>
             <div className="teams-stack">
               {teams.map((team) => {
@@ -607,7 +635,11 @@ export default function OperationsWorkspace({
                     statusBadgeText = `en route · ${formatEta(next.remainingEtaSec)}`;
                     statusBadgeCls = "badge-critical";
                   }
-                } else if (team.availability === "busy" && team.busy_remaining_sec && team.busy_remaining_sec > 0) {
+                } else if (
+                  team.availability === "busy" &&
+                  team.busy_remaining_sec &&
+                  team.busy_remaining_sec > 0
+                ) {
                   statusBadgeText = `busy · ${formatEta(team.busy_remaining_sec)} free`;
                   statusBadgeCls = "badge-warn";
                 }
@@ -616,12 +648,14 @@ export default function OperationsWorkspace({
                   <div key={team.id} className="team-status-card">
                     <div className="team-status-top">
                       <div className="team-name-wrap">
-                        <Users size={16} className="text-sky" />
+                        <Users size={15} className="text-cyan" />
                         <strong>{team.name}</strong>
                       </div>
-                      <span className={`badge ${statusBadgeCls}`}>{statusBadgeText}</span>
+                      <span className={`badge mono-tabular ${statusBadgeCls}`}>
+                        {statusBadgeText}
+                      </span>
                     </div>
-                    <div className="team-sub-info">
+                    <div className="team-sub-info mono-tabular">
                       Capacity: <strong>{team.capacity}</strong> · Location:{" "}
                       {team.coordinates.lat.toFixed(4)}, {team.coordinates.lon.toFixed(4)}
                     </div>
