@@ -51,6 +51,7 @@ export interface Shelter {
   coordinates: Coordinates;
   capacity: number;
   simulated_occupancy: number;
+  availability?: "available" | "unavailable";
 }
 
 export interface RoadEdge {

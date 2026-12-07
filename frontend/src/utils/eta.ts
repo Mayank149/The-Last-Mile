@@ -14,6 +14,13 @@ export interface ActiveDispatchLeg {
   incidentLabel: string;
   kind: "incident" | "return_to_base" | "shelter_run";
   shelterAction?: "drop_off" | "pickup_supplies";
+  shelterId?: string;
+  returnTarget?: {
+    kind: "incident" | "base";
+    incidentId: string;
+    incidentLabel: string;
+    coords: { lat: number; lon: number };
+  };
   pathCoords: [number, number][];
   travelTimeSec: number;
   startedAtMs: number;

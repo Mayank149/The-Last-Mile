@@ -1,12 +1,13 @@
-import { AlertTriangle, Menu, Play, RotateCcw, Shield, MapPin, Activity, X } from "lucide-react";
-import { useState } from "react";
+import { Menu, Play, RotateCcw, Shield, MapPin, Activity, X } from "lucide-react";
 import type { ScenarioMetadata } from "../types/domain";
 import InfoButton from "./InfoButton";
 
 interface HeaderProps {
   metadata: ScenarioMetadata;
   busy: boolean;
+  hasSimulation?: boolean;
   onRunSimulation: () => void;
+  onClearSimulation?: () => void;
   onResetScenario: () => void;
   mobileNavOpen: boolean;
   onToggleMobileNav: () => void;
@@ -15,36 +16,15 @@ interface HeaderProps {
 export default function Header({
   metadata,
   busy,
+  hasSimulation = false,
   onRunSimulation,
+  onClearSimulation,
   onResetScenario,
   mobileNavOpen,
   onToggleMobileNav,
 }: HeaderProps) {
-  const [showDisclaimer, setShowDisclaimer] = useState(true);
-
   return (
     <header className="app-header">
-      {showDisclaimer && (
-        <div className="top-disclaimer-banner">
-          <div className="disclaimer-content">
-            <span className="disclaimer-pill">
-              <AlertTriangle size={11} className="disclaimer-icon" />
-              <span>SYNTHETIC PROTOTYPE</span>
-            </span>
-            <span className="disclaimer-text">{metadata.disclaimer}</span>
-            <span className="disclaimer-attribution">({metadata.attribution})</span>
-          </div>
-          <button
-            className="disclaimer-dismiss"
-            onClick={() => setShowDisclaimer(false)}
-            title="Dismiss notice"
-            aria-label="Dismiss notice"
-          >
-            <X size={13} />
-          </button>
-        </div>
-      )}
-
       <div className="header-primary-bar">
         <div className="header-left">
           <button
@@ -121,6 +101,18 @@ export default function Header({
             <Play size={13} className={busy ? "spin-icon" : ""} />
             <span>{busy ? "Simulating..." : "Simulate Routes"}</span>
           </button>
+
+          {hasSimulation && onClearSimulation && (
+            <button
+              className="action-btn secondary-action-btn"
+              onClick={onClearSimulation}
+              disabled={busy}
+              title="Clear simulated route overlays"
+            >
+              <X size={13} />
+              <span>Unsimulate</span>
+            </button>
+          )}
 
           <button
             className="action-btn secondary-action-btn"

@@ -72,6 +72,8 @@ interface OverviewWorkspaceProps {
   onNavigate: (workspace: WorkspaceId) => void;
   onSelectUrgencyFilter: (urgency: UrgencyLevel | "all") => void;
   onRunSimulation: () => void;
+  onClearSimulation?: () => void;
+  onToggleShelterAvailability?: (shelterId: string) => void;
   onAnalyzeGaps: () => void;
   onRunAllocation: () => void;
   busy: boolean;
@@ -114,6 +116,8 @@ export default function OverviewWorkspace({
   onNavigate,
   onSelectUrgencyFilter,
   onRunSimulation,
+  onClearSimulation,
+  onToggleShelterAvailability,
   onAnalyzeGaps,
   onRunAllocation,
   busy,
@@ -341,6 +345,7 @@ export default function OverviewWorkspace({
               simulationPreviewRoutes={simulationPreviewRoutes}
               assignmentDispatchStates={assignmentDispatchStates}
               onTeamArrived={onTeamArrived}
+              onToggleShelterAvailability={onToggleShelterAvailability}
             />
           </div>
         </div>
@@ -494,21 +499,36 @@ export default function OverviewWorkspace({
                 size={72}
               />
               <div className="tele-shelter-bars">
-                {shelters.slice(0, 3).map((sh) => {
+                {shelters.slice(0, 4).map((sh) => {
+                  const isUnavailable = sh.availability === "unavailable";
                   const pct =
                     sh.capacity > 0 ? Math.round((sh.simulated_occupancy / sh.capacity) * 100) : 0;
                   return (
-                    <div key={sh.id} className="shelter-bar-item">
+                    <div
+                      key={sh.id}
+                      className="shelter-bar-item"
+                      style={{
+                        opacity: isUnavailable ? 0.55 : 1,
+                        cursor: onToggleShelterAvailability ? "pointer" : "default",
+                      }}
+                      onClick={() => onToggleShelterAvailability?.(sh.id)}
+                      title="Click to toggle shelter availability"
+                    >
                       <div className="shelter-bar-top">
                         <span className="shelter-bar-name">
                           {sh.name.replace(" (Simulated)", "")}
                         </span>
-                        <span className="shelter-bar-pct mono-tabular">{pct}%</span>
+                        <span className="shelter-bar-pct mono-tabular">
+                          {isUnavailable ? "UNAVAIL" : `${pct}%`}
+                        </span>
                       </div>
                       <div className="progress-bar-wrap">
                         <div
                           className="progress-bar-fill fill-cyber-mint"
-                          style={{ width: `${Math.min(100, pct)}%` }}
+                          style={{
+                            width: `${Math.min(100, pct)}%`,
+                            background: isUnavailable ? "#ef4444" : undefined,
+                          }}
                         />
                       </div>
                     </div>
@@ -538,14 +558,26 @@ export default function OverviewWorkspace({
                 note="Travel times are modelled estimates based on OSM road classes, not live traffic."
               />
             </div>
-            <button
-              className="btn btn-xs btn-primary"
-              onClick={onRunSimulation}
-              disabled={busy}
-            >
-              <Play size={11} />
-              <span>{busy ? "..." : "Simulate"}</span>
-            </button>
+            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              {simulation && onClearSimulation && (
+                <button
+                  className="btn btn-xs btn-secondary"
+                  onClick={onClearSimulation}
+                  disabled={busy}
+                  title="Clear simulated route overlays"
+                >
+                  Unsimulate
+                </button>
+              )}
+              <button
+                className="btn btn-xs btn-primary"
+                onClick={onRunSimulation}
+                disabled={busy}
+              >
+                <Play size={11} />
+                <span>{busy ? "..." : "Simulate"}</span>
+              </button>
+            </div>
           </div>
           {simulation ? (
             <div className="bottom-sim-body">
@@ -630,10 +662,14 @@ export default function OverviewWorkspace({
             {teams.map((t) => {
               const teamLegs = dispatchLegs.filter((l) => l.teamId === t.id);
               const incidentLegs = teamLegs.filter((l) => l.kind === "incident");
+              const shelterLeg = teamLegs.find((l) => l.kind === "shelter_run");
               const returnLeg = teamLegs.find((l) => l.kind === "return_to_base");
               const states = incidentLegs
                 .map((l) => assignmentDispatchStates[getAssignmentKey(l.teamId, l.incidentId)])
                 .filter((s): s is AssignmentDispatchState => Boolean(s));
+              const shelterState = shelterLeg
+                ? assignmentDispatchStates[getAssignmentKey(shelterLeg.teamId, shelterLeg.incidentId)]
+                : undefined;
               const returnState = returnLeg
                 ? assignmentDispatchStates[getAssignmentKey(returnLeg.teamId, returnLeg.incidentId)]
                 : undefined;
@@ -643,7 +679,15 @@ export default function OverviewWorkspace({
               let badgeCls = "badge-ok";
               let arrivedIncIdsForTeam: string[] = [];
 
-              if (returnState) {
+              if (shelterLeg && shelterState) {
+                if (shelterState.arrived) {
+                  statusLabel = "AT SHELTER";
+                  badgeCls = "badge-ok";
+                } else {
+                  statusLabel = `TO SHELTER · ${formatEta(shelterState.remainingEtaSec)}`;
+                  badgeCls = "badge-warn";
+                }
+              } else if (returnState) {
                 if (returnState.arrived || motion === "at_base") {
                   statusLabel = "AT BASE";
                   badgeCls = "badge-ok";

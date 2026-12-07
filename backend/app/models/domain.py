@@ -98,6 +98,7 @@ class Shelter(BaseModel):
     coordinates: Coordinates
     capacity: int = Field(..., ge=1)
     simulated_occupancy: int = Field(..., ge=0)
+    availability: Literal["available", "unavailable"] = "available"
 
 
 class RoadNode(BaseModel):

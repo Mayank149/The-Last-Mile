@@ -54,31 +54,35 @@
   "shelters": [
     {
       "id": "shelter-1",
-      "name": "Koramangala Indoor Stadium Relief Camp (Simulated)",
-      "coordinates": { "lat": 12.9342, "lon": 77.6254 },
+      "name": "Koramangala 8th Block Relief Camp (Simulated)",
+      "coordinates": { "lat": 12.9442, "lon": 77.6185 },
       "capacity": 250,
-      "simulated_occupancy": 110
+      "simulated_occupancy": 110,
+      "availability": "available"
     },
     {
       "id": "shelter-2",
-      "name": "NGV Community Hall Shelter (Simulated)",
-      "coordinates": { "lat": 12.9395, "lon": 77.6285 },
+      "name": "Ejipura East / Inner Ring Relief Camp (Simulated)",
+      "coordinates": { "lat": 12.9445, "lon": 77.6295 },
       "capacity": 180,
-      "simulated_occupancy": 95
+      "simulated_occupancy": 95,
+      "availability": "available"
     },
     {
       "id": "shelter-3",
-      "name": "St. John's Auditorium Medical & Relief Point (Simulated)",
-      "coordinates": { "lat": 12.9288, "lon": 77.6208 },
+      "name": "Koramangala 4th Block Shelter (Simulated)",
+      "coordinates": { "lat": 12.9332, "lon": 77.6308 },
       "capacity": 150,
-      "simulated_occupancy": 60
+      "simulated_occupancy": 60,
+      "availability": "available"
     },
     {
       "id": "shelter-4",
-      "name": "Kendriya Sadan Assembly Shelter (Simulated)",
-      "coordinates": { "lat": 12.9316, "lon": 77.6226 },
+      "name": "Madiwala / Hosur Rd Medical Shelter (Simulated)",
+      "coordinates": { "lat": 12.9242, "lon": 77.6152 },
       "capacity": 120,
-      "simulated_occupancy": 40
+      "simulated_occupancy": 40,
+      "availability": "available"
     }
   ],
   "incidents": [

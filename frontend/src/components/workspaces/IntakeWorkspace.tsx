@@ -8,6 +8,7 @@ import {
   X,
 } from "lucide-react";
 import { createIncident, extractIncident } from "../../api/client";
+import InfoButton from "../InfoButton";
 import TiltCard from "../ui/TiltCard";
 import type {
   Coordinates,
@@ -141,7 +142,18 @@ export default function IntakeWorkspace({
       <div className="workspace-header">
         <div>
           <span className="workspace-kicker">FR-01 NLP TRIAGE PIPELINE</span>
-          <h2 className="workspace-title">Incident Intake &amp; Entity Extraction</h2>
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <h2 className="workspace-title">Incident Intake &amp; Entity Extraction</h2>
+            <InfoButton
+              title="AI-Assisted Incident Intake"
+              summary="Parses raw flood distress messages using Gemini API (with deterministic local fallback) into structured urgency, needed unit tag, operational summary, and recommended actions."
+              steps={[
+                "Paste a message or pick one of the synthetic sample reports.",
+                "Click Extract Structured Incident to review AI summary, recommended actions, and best unit tag.",
+                "Clear landmarks auto-pin on the map; vague reports stay unverified until you pin them manually.",
+              ]}
+            />
+          </div>
           <p className="workspace-subtitle">
             Parse unstructured distress reports via Gemini API or local fallback, review extracted entities, and verify GPS pins.
           </p>

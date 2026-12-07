@@ -154,6 +154,7 @@ interface MapViewProps {
   simulationPreviewRoutes?: RouteComparison[];
   assignmentDispatchStates?: Record<string, AssignmentDispatchState>;
   onTeamArrived?: (teamId: string) => void;
+  onToggleShelterAvailability?: (shelterId: string) => void;
 }
 
 const URGENCY_COLORS: Record<string, string> = {
@@ -220,6 +221,7 @@ export default function MapView({
   simulationPreviewRoutes = [],
   assignmentDispatchStates = {},
   onTeamArrived,
+  onToggleShelterAvailability,
 }: MapViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -232,6 +234,8 @@ export default function MapView({
   >(new Map());
   const onTeamArrivedRef = useRef(onTeamArrived);
   onTeamArrivedRef.current = onTeamArrived;
+  const onToggleShelterRef = useRef(onToggleShelterAvailability);
+  onToggleShelterRef.current = onToggleShelterAvailability;
   const layerGroupsRef = useRef<{
     zones: L.LayerGroup;
     roads: L.LayerGroup;
@@ -510,29 +514,51 @@ export default function MapView({
     const shelterSvg = `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V9l7-6 7 6v12"/><path d="M12 10v5M9.5 12.5h5"/></svg>`;
 
     for (const sh of shelters) {
+      const isUnavailable = sh.availability === "unavailable";
       const pct = sh.capacity > 0 ? Math.round((sh.simulated_occupancy / sh.capacity) * 100) : 0;
       const icon = L.divIcon({
         className: "shelter-beacon-wrapper",
-        html: `<div class="shelter-marker-outer">
+        html: `<div class="shelter-marker-outer${isUnavailable ? " shelter-marker-unavailable" : ""}">
           <div class="shelter-marker-dot">${shelterSvg}</div>
-          <div class="shelter-marker-tag">${sh.simulated_occupancy}/${sh.capacity}</div>
+          <div class="shelter-marker-tag">${
+            isUnavailable ? "UNAVAILABLE" : `${sh.simulated_occupancy}/${sh.capacity}`
+          }</div>
         </div>`,
-        iconSize: [56, 36],
-        iconAnchor: [28, 12],
+        iconSize: [70, 36],
+        iconAnchor: [35, 12],
       });
 
-      L.marker([sh.coordinates.lat, sh.coordinates.lon], {
+      const marker = L.marker([sh.coordinates.lat, sh.coordinates.lon], {
         icon,
         zIndexOffset: 420,
-      })
-        .bindPopup(
-          `<div class="tactical-popup">
-            <div class="tp-header"><strong>${sh.name.replace(" (Simulated)", "")}</strong><span class="tp-badge tp-badge-ok">${pct}% FULL</span></div>
-            <div class="tp-row"><span>Occupancy</span><strong>${sh.simulated_occupancy} / ${sh.capacity} (Simulated)</strong></div>
-            <div class="tp-row"><span>Role</span><span>Evacuee Drop-off &amp; Resupply</span></div>
-          </div>`
-        )
-        .addTo(groups.shelters);
+      }).bindPopup(
+        `<div class="tactical-popup">
+          <div class="tp-header"><strong>${sh.name.replace(" (Simulated)", "")}</strong><span class="tp-badge ${
+          isUnavailable ? "tp-badge-critical" : "tp-badge-ok"
+        }">${isUnavailable ? "UNAVAILABLE" : `${pct}% FULL`}</span></div>
+          <div class="tp-row"><span>Occupancy</span><strong>${sh.simulated_occupancy} / ${sh.capacity} (Simulated)</strong></div>
+          <div class="tp-row"><span>Status</span><strong>${
+            isUnavailable ? "Closed / Unavailable" : "Open for Drop-off &amp; Resupply"
+          }</strong></div>
+          <button type="button" class="tp-action-btn" data-shelter-toggle="${sh.id}">${
+          isUnavailable ? "Mark Shelter Available" : "Mark Shelter Unavailable"
+        }</button>
+        </div>`
+      );
+
+      marker.on("popupopen", () => {
+        const el = marker.getPopup()?.getElement();
+        const btn = el?.querySelector(`[data-shelter-toggle="${sh.id}"]`);
+        if (btn) {
+          btn.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            onToggleShelterRef.current?.(sh.id);
+            marker.closePopup();
+          });
+        }
+      });
+
+      marker.addTo(groups.shelters);
     }
   }, [shelters, layers.shelters]);
 
@@ -843,20 +869,21 @@ export default function MapView({
 
       let trail: L.Polyline | null = null;
       if (layers.routes) {
-        // Ghost path showing the full planned route (non-interactive so roads underneath stay clickable)
+        // Full planned route (clearly visible for shelter_run, return_to_base, and allocation)
+        const isShuttleOrReturn = route.type === "shelter_run" || route.type === "return_to_base";
         L.polyline(route.pathCoords, {
           color: route.color,
-          weight: 2,
-          opacity: 0.25,
-          dashArray: "6 4",
+          weight: isShuttleOrReturn ? 4 : 3,
+          opacity: isShuttleOrReturn ? 0.85 : 0.45,
+          dashArray: "8 5",
           interactive: false,
         }).addTo(animLayer);
 
         // Trail polyline showing the path already traversed
         trail = L.polyline([startPos], {
           color: route.color,
-          weight: 4,
-          opacity: 0.9,
+          weight: 5,
+          opacity: 0.95,
           interactive: false,
         }).addTo(animLayer);
       }

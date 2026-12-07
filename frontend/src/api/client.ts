@@ -4,10 +4,12 @@ import type {
   CoverageGapsResponse,
   Incident,
   IncidentExtractionResult,
+  RescueTeam,
   ResolveIncidentsResponse,
   RoadEdge,
   RoadStatus,
   ScenarioResponse,
+  Shelter,
   SimulationResult,
   UrgencyLevel,
 } from "../types/domain";
@@ -128,6 +130,26 @@ export function fetchCoverageGaps(): Promise<CoverageGapsResponse> {
 export function runAllocation(): Promise<AllocationResponse> {
   return requestJson<AllocationResponse>("/allocation/run", {
     method: "POST",
+  });
+}
+
+export function setShelterAvailability(
+  shelterId: string,
+  availability: "available" | "unavailable"
+): Promise<Shelter> {
+  return requestJson<Shelter>(`/shelters/${shelterId}/availability`, {
+    method: "PATCH",
+    body: JSON.stringify({ availability }),
+  });
+}
+
+export function setTeamAvailability(
+  teamId: string,
+  availability: "available" | "busy" | "offline"
+): Promise<RescueTeam> {
+  return requestJson<RescueTeam>(`/teams/${teamId}/availability`, {
+    method: "PATCH",
+    body: JSON.stringify({ availability }),
   });
 }
 

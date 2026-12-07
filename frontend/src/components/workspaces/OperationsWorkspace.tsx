@@ -15,6 +15,7 @@ import {
   getAssignmentKey,
   type AssignmentDispatchState,
 } from "../../utils/eta";
+import InfoButton from "../InfoButton";
 import type {
   AllocationResponse,
   Incident,
@@ -117,7 +118,18 @@ export default function OperationsWorkspace({
       <div className="workspace-header">
         <div>
           <span className="workspace-kicker">TACTICAL OPERATIONS</span>
-          <h2 className="workspace-title">Road Disruptions &amp; Response Queues</h2>
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <h2 className="workspace-title">Road Disruptions &amp; Response Queues</h2>
+            <InfoButton
+              title="Operations & Road Disruption Control"
+              summary="Inspect all OSM road segments, simulate flood closures (Blocked) or slowdowns (Degraded 3x), manage the incident queue, and monitor live team capabilities."
+              steps={[
+                "Search or select any road segment to mark it Open, Degraded (3x), or Blocked.",
+                "Click Simulate Routes to evaluate reachability and travel-time deltas.",
+                "Pin coordinates for unverified incidents or resolve arrived incidents directly from the queue.",
+              ]}
+            />
+          </div>
           <p className="workspace-subtitle">
             Manage simulated flood disruptions, evaluate shortest paths vs baseline, and oversee field dispatch
           </p>

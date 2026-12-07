@@ -62,6 +62,7 @@ interface MapWorkspaceProps {
   simulationPreviewRoutes?: RouteComparison[];
   assignmentDispatchStates?: Record<string, AssignmentDispatchState>;
   onTeamArrived?: (teamId: string) => void;
+  onToggleShelterAvailability?: (shelterId: string) => void;
 }
 
 const LAYER_ITEMS: {
@@ -102,6 +103,7 @@ export default function MapWorkspace({
   simulationPreviewRoutes = [],
   assignmentDispatchStates = {},
   onTeamArrived,
+  onToggleShelterAvailability,
 }: MapWorkspaceProps) {
   const isPicking = pickingLocationFor !== null;
 
@@ -268,6 +270,7 @@ export default function MapWorkspace({
           simulationPreviewRoutes={simulationPreviewRoutes}
           assignmentDispatchStates={assignmentDispatchStates}
           onTeamArrived={onTeamArrived}
+          onToggleShelterAvailability={onToggleShelterAvailability}
         />
       </div>
     </div>

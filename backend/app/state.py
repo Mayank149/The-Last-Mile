@@ -44,11 +44,8 @@ class ScenarioState:
 
     def reset(self) -> None:
         """Restore scenario entities and road disruption states to initial baseline."""
-        if self.network is None:
-            self.network = load_road_network(ROAD_GRAPH_PATH)
-        else:
-            # Reload clean edge states from road_graph.json
-            self.network = load_road_network(ROAD_GRAPH_PATH)
+        self._seed_raw = json.loads(SCENARIO_SEED_PATH.read_text(encoding="utf-8"))
+        self.network = load_road_network(ROAD_GRAPH_PATH)
 
         seed = copy.deepcopy(self._seed_raw)
         self.scenario_name = seed["scenario_name"]

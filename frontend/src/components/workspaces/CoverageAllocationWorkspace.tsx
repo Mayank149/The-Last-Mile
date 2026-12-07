@@ -10,6 +10,7 @@ import {
   TrendingUp,
 } from "lucide-react";
 import AnimatedNumber from "../ui/AnimatedNumber";
+import InfoButton from "../InfoButton";
 import TiltCard from "../ui/TiltCard";
 import {
   formatDuration,
@@ -77,7 +78,17 @@ export default function CoverageAllocationWorkspace({
       <div className="workspace-header">
         <div>
           <span className="workspace-kicker">FR-04 &amp; FR-05 OPTIMIZATION ENGINE</span>
-          <h2 className="workspace-title">Coverage Gaps &amp; OR-Tools Allocation</h2>
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <h2 className="workspace-title">Coverage Gaps &amp; Resource Dispatch</h2>
+            <InfoButton
+              title="Coverage Gaps & Resource Dispatch"
+              summary="Combines zone-level underserved-area scoring (FR-04) with constrained MILP team-to-incident dispatch (FR-05)."
+              steps={[
+                "Click Analyze Gaps to score the 6 Koramangala & Ejipura zones (sparse reporting = uncertainty, not victim count).",
+                "Click Dispatch to assign available Rafts, Ambulances, and Rescue Trucks to verified incidents.",
+              ]}
+            />
+          </div>
           <p className="workspace-subtitle">
             Probabilistic gap assessment (FR-04) and Google OR-Tools MILP resource allocation solver (FR-05)
           </p>

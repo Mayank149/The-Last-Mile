@@ -201,6 +201,40 @@ def resolve_incidents(req: ResolveIncidentsRequest) -> dict:
     )
 
 
+class ShelterAvailabilityRequest(BaseModel):
+    availability: str
+
+
+@app.patch("/api/shelters/{shelter_id}/availability")
+def update_shelter_availability(shelter_id: str, req: ShelterAvailabilityRequest) -> dict:
+    s = get_state()
+    sh = s.shelters.get(shelter_id)
+    if sh is None:
+        raise HTTPException(status_code=404, detail="Shelter not found.")
+    if req.availability not in ("available", "unavailable"):
+        raise HTTPException(status_code=400, detail="Invalid availability value.")
+    sh.availability = req.availability  # type: ignore[assignment]
+    return sh.model_dump()
+
+
+class TeamAvailabilityRequest(BaseModel):
+    availability: str
+
+
+@app.patch("/api/teams/{team_id}/availability")
+def update_team_availability(team_id: str, req: TeamAvailabilityRequest) -> dict:
+    s = get_state()
+    team = s.teams.get(team_id)
+    if team is None:
+        raise HTTPException(status_code=404, detail="Team not found.")
+    if req.availability not in ("available", "busy", "offline"):
+        raise HTTPException(status_code=400, detail="Invalid availability value.")
+    team.availability = req.availability  # type: ignore[assignment]
+    if req.availability == "available":
+        team.busy_remaining_sec = 0.0
+    return team.model_dump()
+
+
 @app.post("/api/scenario/reset")
 def reset_scenario() -> dict:
     s = get_state()
