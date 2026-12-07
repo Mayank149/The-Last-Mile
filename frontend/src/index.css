@@ -3947,3 +3947,150 @@ body,
     padding: 16px;
   }
 }
+
+
+/* ======== AOMI AI Workspace ======== */
+.aomi-workspace {
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - 110px);
+  min-height: 540px;
+}
+
+.aomi-split-grid {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 460px 1fr;
+  gap: 14px;
+  min-height: 0;
+}
+
+.aomi-chat-panel {
+  display: flex;
+  flex-direction: column;
+  padding: 14px;
+  gap: 10px;
+  min-height: 0;
+}
+
+.aomi-chat-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border-default);
+}
+
+.aomi-quick-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.aomi-messages-scroll {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-right: 4px;
+}
+
+.aomi-bubble {
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.aomi-bubble--user {
+  align-self: flex-end;
+  max-width: 88%;
+  background: rgba(56, 189, 248, 0.16);
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  color: #e0f2fe;
+}
+
+.aomi-bubble--bot {
+  align-self: flex-start;
+  width: 100%;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid var(--border-default);
+  color: #e2e8f0;
+}
+
+.aomi-bubble-meta {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #38bdf8;
+}
+
+.aomi-action-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: #a5f3fc;
+  background: rgba(6, 182, 212, 0.12);
+  border: 1px solid rgba(34, 211, 238, 0.35);
+  border-radius: 6px;
+  padding: 5px 8px;
+}
+
+.aomi-critique-card {
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  border-radius: 8px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.aomi-critique-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #fbbf24;
+  font-weight: 700;
+}
+
+.aomi-critique-card p {
+  margin: 0;
+  color: #fef3c7;
+}
+
+.aomi-critique-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.aomi-input-bar {
+  display: flex;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-default);
+}
+
+.aomi-input-bar .form-input {
+  flex: 1;
+}
+
+.aomi-map-panel {
+  padding: 0;
+  overflow: hidden;
+  min-height: 460px;
+}
+
+@media (max-width: 1100px) {
+  .aomi-split-grid {
+    grid-template-columns: 1fr;
+  }
+}

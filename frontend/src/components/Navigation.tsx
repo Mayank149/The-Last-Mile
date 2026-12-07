@@ -1,4 +1,5 @@
 import {
+  Bot,
   ChevronLeft,
   ChevronRight,
   FileText,
@@ -78,6 +79,14 @@ export default function Navigation({
       label: "Tactical Map",
       description: "Full Geospatial HUD",
       icon: Map,
+    },
+    {
+      id: "aomi",
+      label: "AOMI Assistant",
+      description: "AI Operations Copilot",
+      icon: Bot,
+      badge: "AI",
+      badgeType: "info",
     },
   ];
 

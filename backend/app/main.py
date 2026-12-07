@@ -18,6 +18,7 @@ from app.models.domain import (
     VerificationStatus,
 )
 from app.modules.allocation import run_allocation
+from app.modules.aomi import AomiChatRequest, process_aomi_chat
 from app.modules.coverage import compute_zone_gaps
 from app.modules.dispatch import activate_dispatch, resolve_incidents_and_dispatch
 from app.modules.incidents import create_incident_record, extract_incident_from_text
@@ -233,6 +234,12 @@ def update_team_availability(team_id: str, req: TeamAvailabilityRequest) -> dict
     if req.availability == "available":
         team.busy_remaining_sec = 0.0
     return team.model_dump()
+
+
+@app.post("/api/aomi/chat")
+def aomi_chat(req: AomiChatRequest) -> dict:
+    s = get_state()
+    return process_aomi_chat(req, s)
 
 
 @app.post("/api/scenario/reset")

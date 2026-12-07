@@ -155,6 +155,8 @@ interface MapViewProps {
   assignmentDispatchStates?: Record<string, AssignmentDispatchState>;
   onTeamArrived?: (teamId: string) => void;
   onToggleShelterAvailability?: (shelterId: string) => void;
+  aomiFocusPin?: { lat: number; lon: number; label: string } | null;
+  aomiRoute?: { pathCoords: [number, number][]; label: string } | null;
 }
 
 const URGENCY_COLORS: Record<string, string> = {
@@ -222,6 +224,8 @@ export default function MapView({
   assignmentDispatchStates = {},
   onTeamArrived,
   onToggleShelterAvailability,
+  aomiFocusPin = null,
+  aomiRoute = null,
 }: MapViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -485,8 +489,44 @@ export default function MapView({
         interactive: false,
       }).addTo(groups.routes);
     }
+
+    if (aomiRoute && aomiRoute.pathCoords.length >= 2) {
+      L.polyline(aomiRoute.pathCoords, {
+        color: "#f472b6",
+        weight: 5.5,
+        opacity: 0.95,
+        interactive: false,
+      }).addTo(groups.routes);
+    }
+
+    if (aomiFocusPin) {
+      const focusIcon = L.divIcon({
+        className: "aomi-focus-wrapper",
+        html: `<div class="incident-beacon incident-beacon--critical" style="--inc-color: #c084fc">
+          <div class="incident-beacon-ring"></div>
+          <div class="incident-beacon-core" style="background:#a855f7;">
+            <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="white" stroke-width="2.5"><circle cx="12" cy="12" r="4"/></svg>
+          </div>
+          <div class="incident-beacon-tag" style="border-color:#c084fc;">AOMI · ${aomiFocusPin.label}</div>
+        </div>`,
+        iconSize: [140, 46],
+        iconAnchor: [70, 18],
+      });
+      const focusMarker = L.marker([aomiFocusPin.lat, aomiFocusPin.lon], {
+        icon: focusIcon,
+        zIndexOffset: 950,
+      }).addTo(groups.routes);
+      focusMarker.bindPopup(
+        `<div class="tactical-popup">
+          <div class="tp-header"><strong>AOMI Marked Location</strong><span class="tp-badge tp-badge-info">PINNED</span></div>
+          <div class="tp-row"><span>Place</span><strong>${aomiFocusPin.label}</strong></div>
+          <div class="tp-row"><span>Coords</span><span>${aomiFocusPin.lat}, ${aomiFocusPin.lon}</span></div>
+        </div>`
+      );
+      mapRef.current?.flyTo([aomiFocusPin.lat, aomiFocusPin.lon], 16, { duration: 0.6 });
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeRoute, allocationAssignments, simulationPreviewRoutes, layers.routes]);
+  }, [activeRoute, allocationAssignments, simulationPreviewRoutes, aomiFocusPin, aomiRoute, layers.routes]);
 
   // Keep allocated route polyline popups synced with live ETA / arrival without recreating layers
   useEffect(() => {

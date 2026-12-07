@@ -7,7 +7,7 @@ export type UrgencyLevel = "critical" | "high" | "medium" | "low";
 export type VerificationStatus = "verified" | "unverified_location" | "pending_review";
 export type IncidentStatus = "open" | "assigned" | "resolved";
 export type RoadStatus = "open" | "degraded" | "blocked";
-export type WorkspaceId = "overview" | "operations" | "intake" | "coverage-allocation" | "map";
+export type WorkspaceId = "overview" | "operations" | "intake" | "coverage-allocation" | "map" | "aomi";
 
 export interface Incident {
   id: string;
@@ -250,4 +250,32 @@ export interface AllocationResponse {
     priority_gain: number;
     summary: string;
   };
+}
+
+export interface AomiChatResponse {
+  reply: string;
+  intent: string;
+  state_changed: boolean;
+  critique: {
+    severity: "warning" | "critical";
+    title: string;
+    reason: string;
+    recommendation: string;
+  } | null;
+  suggested_alternative: {
+    label: string;
+    message: string;
+  } | null;
+  map_focus: {
+    lat: number;
+    lon: number;
+    label: string;
+  } | null;
+  map_route: {
+    origin_label: string;
+    destination_label: string;
+    travel_time_sec: number;
+    distance_m: number;
+    path_coords: [number, number][];
+  } | null;
 }

@@ -1,5 +1,6 @@
 import type {
   AllocationResponse,
+  AomiChatResponse,
   Coordinates,
   CoverageGapsResponse,
   Incident,
@@ -150,6 +151,17 @@ export function setTeamAvailability(
   return requestJson<RescueTeam>(`/teams/${teamId}/availability`, {
     method: "PATCH",
     body: JSON.stringify({ availability }),
+  });
+}
+
+export function sendAomiMessage(
+  message: string,
+  history: { role: "user" | "assistant"; content: string }[] = [],
+  force = false
+): Promise<AomiChatResponse> {
+  return requestJson<AomiChatResponse>("/aomi/chat", {
+    method: "POST",
+    body: JSON.stringify({ message, history, force }),
   });
 }
 

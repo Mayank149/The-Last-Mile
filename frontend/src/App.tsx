@@ -18,6 +18,7 @@ import Header from "./components/Header";
 import Navigation from "./components/Navigation";
 import type { AnimationRoute } from "./components/MapView";
 import CyberBackdrop from "./components/ui/CyberBackdrop";
+import AomiWorkspace from "./components/workspaces/AomiWorkspace";
 import CoverageAllocationWorkspace from "./components/workspaces/CoverageAllocationWorkspace";
 import IntakeWorkspace from "./components/workspaces/IntakeWorkspace";
 import MapWorkspace from "./components/workspaces/MapWorkspace";
@@ -53,6 +54,7 @@ function getInitialWorkspace(): WorkspaceId {
     "intake",
     "coverage-allocation",
     "map",
+    "aomi",
   ];
   return validWorkspaces.includes(hash) ? hash : "overview";
 }
@@ -112,6 +114,7 @@ export default function App() {
         "intake",
         "coverage-allocation",
         "map",
+        "aomi",
       ];
       if (validWorkspaces.includes(hash)) {
         setActiveWorkspace(hash);
@@ -1042,6 +1045,34 @@ export default function App() {
                 animationRoutes={animationRoutes}
                 simulationPreviewRoutes={simulationPreviewRoutes}
                 onToggleShelterAvailability={handleToggleShelterAvailability}
+                onTeamArrived={() => setDispatchNowMs(Date.now())}
+              />
+            )}
+
+            {activeWorkspace === "aomi" && (
+              <AomiWorkspace
+                bbox={metadata.bbox}
+                roads={roads}
+                incidents={incidents}
+                teams={teams}
+                shelters={shelters}
+                zones={zones}
+                zoneGaps={gaps?.zones ?? []}
+                allocationAssignments={allocation?.optimised.assignments ?? []}
+                assignmentDispatchStates={assignmentDispatchStates}
+                animationRoutes={animationRoutes}
+                simulationPreviewRoutes={simulationPreviewRoutes}
+                selectedRoad={selectedRoad}
+                onSelectRoad={setSelectedRoad}
+                onDisruptRoad={handleDisruptRoad}
+                onToggleShelterAvailability={handleToggleShelterAvailability}
+                onStateChangedByAomi={async () => {
+                  const [scen, roadRes] = await Promise.all([fetchScenario(), fetchMapRoads()]);
+                  setScenario(scen);
+                  setRoads(roadRes.edges);
+                }}
+                layers={layers}
+                onToggleLayer={(key) => setLayers((prev) => ({ ...prev, [key]: !prev[key] }))}
                 onTeamArrived={() => setDispatchNowMs(Date.now())}
               />
             )}
