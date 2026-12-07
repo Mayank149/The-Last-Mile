@@ -73,6 +73,10 @@ class Incident(BaseModel):
     verification: VerificationStatus
     status: IncidentStatus = IncidentStatus.OPEN
     extraction_source: Literal["gemini", "local_fallback", "manual", "synthetic_seed"] = "synthetic_seed"
+    ai_summary: str = ""
+    recommended_actions: list[str] = Field(default_factory=list)
+    recommended_team_tag: str = ""
+    location_auto_marked: bool = False
 
 
 class RescueTeam(BaseModel):
@@ -224,6 +228,10 @@ class IncidentExtractionResult(BaseModel):
     coordinates: Coordinates | None = None
     verification: VerificationStatus = VerificationStatus.UNVERIFIED_LOCATION
     extraction_source: Literal["gemini", "local_fallback"]
+    ai_summary: str = ""
+    recommended_actions: list[str] = Field(default_factory=list)
+    recommended_team_tag: str = ""
+    location_auto_marked: bool = False
 
 
 class IncidentCreateRequest(BaseModel):
@@ -241,4 +249,8 @@ class IncidentCreateRequest(BaseModel):
     confidence: float = Field(default=0.8, ge=0.0, le=1.0)
     operator_confirmed: bool = True
     extraction_source: Literal["gemini", "local_fallback", "manual"] = "manual"
+    ai_summary: str = ""
+    recommended_actions: list[str] = Field(default_factory=list)
+    recommended_team_tag: str = ""
+    location_auto_marked: bool = False
 

@@ -19,6 +19,10 @@ import type {
 
 interface IntakeWorkspaceProps {
   incidents: Incident[];
+  message: string;
+  onChangeMessage: (msg: string) => void;
+  draft: IncidentExtractionResult | null;
+  onChangeDraft: (draft: IncidentExtractionResult | null) => void;
   onIncidentCreated: (newIncident: Incident) => void;
   pickedDraftCoords: Coordinates | null;
   onClearPickedDraftCoords: () => void;
@@ -29,21 +33,29 @@ interface IntakeWorkspaceProps {
 
 const SAMPLE_MESSAGES = [
   {
-    label: "Stranded Elderly Couple (Ejipura)",
-    text: "Elderly couple stranded on ground floor in Ejipura near Inner Ring Road; waist-deep water rising rapidly. Need medical evaluation and evacuation.",
+    label: "Critical Elderly Couple (Ejipura Main Road — Auto-Pins)",
+    text: "Elderly couple stranded on ground floor near Ejipura Main Road; waist-deep water rising rapidly. Need immediate boat rescue and medical check.",
   },
   {
-    label: "Basement Flooding (Koramangala 4th Block)",
-    text: "Water entering basement electrical room near Koramangala 4th Block, 80 Feet Road junction. 4 staff members trapped.",
+    label: "Critical Dialysis Patient (Sony World Junction — Auto-Pins)",
+    text: "URGENT: Dialysis patient stranded on 1st floor at Sony World Junction, Koramangala 4th Block. Power out, ambulance needed immediately.",
   },
   {
-    label: "Infant & Mother in Stagnant Flood (Koramangala 1st Block)",
-    text: "Urgent help needed: Mother and 6-month-old infant stuck on first floor in 1st Block Koramangala. No power, drinking water exhausted.",
+    label: "Supplies & Infant Needs (Koramangala 1st Block — Auto-Pins)",
+    text: "Mother and 6-month-old infant stuck in Koramangala 1st Block. No power, clean drinking water and baby food exhausted.",
+  },
+  {
+    label: "Ambiguous Dropped Call (Unverified Location)",
+    text: "Caller says water entering ground floor somewhere near the lake side, call dropped before street name.",
   },
 ];
 
 export default function IntakeWorkspace({
   incidents,
+  message,
+  onChangeMessage: setMessage,
+  draft,
+  onChangeDraft: setDraft,
   onIncidentCreated,
   pickedDraftCoords,
   onClearPickedDraftCoords,
@@ -51,8 +63,6 @@ export default function IntakeWorkspace({
   onNavigate,
   onStartPinLocationForIncident,
 }: IntakeWorkspaceProps) {
-  const [message, setMessage] = useState("");
-  const [draft, setDraft] = useState<IncidentExtractionResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
@@ -79,6 +89,7 @@ export default function IntakeWorkspace({
     if (!draft) return;
     setBusy(true);
     setError(null);
+    const resolvedCoords = pickedDraftCoords ?? draft.coordinates;
     try {
       const created = await createIncident({
         original_message: draft.original_message,
@@ -86,13 +97,18 @@ export default function IntakeWorkspace({
         need_type: draft.need_type,
         urgency: draft.urgency,
         priority_score: draft.priority_score,
+        required_capability: draft.required_capability,
         location_hint: draft.location_hint,
         uncertainty_notes: draft.uncertainty_notes,
         vulnerable_indicators: draft.vulnerable_indicators,
-        coordinates: pickedDraftCoords,
+        coordinates: resolvedCoords,
         confidence: draft.confidence,
         operator_confirmed: true,
         extraction_source: draft.extraction_source,
+        ai_summary: draft.ai_summary,
+        recommended_actions: draft.recommended_actions,
+        recommended_team_tag: draft.recommended_team_tag,
+        location_auto_marked: Boolean(!pickedDraftCoords && draft.location_auto_marked),
       });
       onIncidentCreated(created);
       setMessage("");
@@ -304,6 +320,39 @@ export default function IntakeWorkspace({
                 </div>
               </div>
 
+              {draft.ai_summary && (
+                <div
+                  style={{
+                    background: "rgba(56, 189, 248, 0.08)",
+                    border: "1px solid rgba(56, 189, 248, 0.3)",
+                    borderRadius: 8,
+                    padding: "10px 12px",
+                    marginBottom: 12,
+                    fontSize: 12,
+                  }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+                    <strong style={{ color: "#38bdf8" }}>AI Operational Triage Summary</strong>
+                    {draft.recommended_team_tag && (
+                      <span className="badge badge-info">
+                        Best Unit: {draft.recommended_team_tag}
+                      </span>
+                    )}
+                  </div>
+                  <p style={{ margin: "0 0 8px 0", color: "#e2e8f0" }}>{draft.ai_summary}</p>
+                  {draft.recommended_actions && draft.recommended_actions.length > 0 && (
+                    <div>
+                      <strong style={{ fontSize: 11, color: "#94a3b8" }}>Recommended Actions:</strong>
+                      <ul style={{ margin: "4px 0 0 0", paddingLeft: 18, color: "#cbd5e1" }}>
+                        {draft.recommended_actions.map((act, i) => (
+                          <li key={i}>{act}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {draft.uncertainty_notes && (
                 <div className="uncertainty-box">
                   <AlertTriangle size={14} className="text-amber flex-shrink-0" />
@@ -320,14 +369,18 @@ export default function IntakeWorkspace({
                     <strong>Geographic Location Verification</strong>
                   </div>
                   {pickedDraftCoords ? (
-                    <span className="badge badge-ok">Coordinates Pinned</span>
+                    <span className="badge badge-ok">Operator Pinned</span>
+                  ) : draft.coordinates ? (
+                    <span className="badge badge-ok">AI Auto-Marked Landmark</span>
                   ) : (
                     <span className="badge badge-warn">Unverified Location</span>
                   )}
                 </div>
 
                 <p className="geo-box-desc">
-                  Under project safety guidelines, AI is <strong>strictly forbidden</strong> from inventing exact GPS coordinates. Pin or verify coordinates on the map.
+                  {draft.coordinates && !pickedDraftCoords
+                    ? `AI matched a clear landmark in the report (${draft.location_hint}) at (${draft.coordinates.lat}, ${draft.coordinates.lon}). You can confirm or adjust it on the map.`
+                    : "AI never invents coordinates for vague reports. Pin or verify coordinates on the map."}
                 </p>
 
                 <div className="geo-action-row">
@@ -336,6 +389,8 @@ export default function IntakeWorkspace({
                     <span className="mono-tabular">
                       {pickedDraftCoords
                         ? `Change Pin (${pickedDraftCoords.lat}, ${pickedDraftCoords.lon})`
+                        : draft.coordinates
+                        ? `Adjust Auto-Pin (${draft.coordinates.lat}, ${draft.coordinates.lon})`
                         : "Pick / Pin Location on Map"}
                     </span>
                   </button>
@@ -363,7 +418,7 @@ export default function IntakeWorkspace({
                   <span>
                     {busy
                       ? "Saving Incident..."
-                      : pickedDraftCoords
+                      : pickedDraftCoords || draft.coordinates
                       ? "Confirm & Save Verified Incident"
                       : "Confirm & Save (As Unverified Location)"}
                   </span>

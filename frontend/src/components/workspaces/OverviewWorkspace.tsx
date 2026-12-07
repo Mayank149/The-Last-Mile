@@ -66,7 +66,7 @@ interface OverviewWorkspaceProps {
   simulationPreviewRoutes: RouteComparison[];
   dispatchLegs: ActiveDispatchLeg[];
   assignmentDispatchStates: Record<string, AssignmentDispatchState>;
-  teamMotionStates: Record<string, "en_route" | "arrived" | "returning" | "at_base">;
+  teamMotionStates: Record<string, "en_route" | "arrived" | "returning" | "at_base" | "shelter_run">;
   onTeamArrived: (teamId: string) => void;
   onResolveIncidents: (incidentIds: string[]) => void;
   onNavigate: (workspace: WorkspaceId) => void;
@@ -191,7 +191,7 @@ export default function OverviewWorkspace({
           </button>
           <button className="btn btn-sm btn-accent-violet" onClick={onRunAllocation} disabled={busy}>
             <Cpu size={13} />
-            <span>{allocation ? "Re-Run OR-Tools" : "Run OR-Tools"}</span>
+            <span>{allocation ? "Re-Dispatch" : "Dispatch"}</span>
           </button>
           <button className="btn btn-sm btn-secondary" onClick={() => onNavigate("map")}>
             <Maximize2 size={13} />
@@ -777,7 +777,7 @@ export default function OverviewWorkspace({
                   disabled={busy}
                 >
                   <Cpu size={11} />
-                  <span>Dispatch (OR-Tools)</span>
+                  <span>Dispatch</span>
                 </button>
               </div>
             )}

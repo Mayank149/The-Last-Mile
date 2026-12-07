@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
 
 from app.config import settings
 from app.models.domain import (
@@ -20,7 +21,7 @@ from app.modules.allocation import run_allocation
 from app.modules.coverage import compute_zone_gaps
 from app.modules.dispatch import activate_dispatch, resolve_incidents_and_dispatch
 from app.modules.incidents import create_incident_record, extract_incident_from_text
-from app.modules.simulation import apply_road_disruptions, run_simulation
+from app.modules.simulation import apply_road_disruptions, run_simulation, shortest_path_between
 from app.state import get_state
 
 app = FastAPI(
@@ -127,6 +128,29 @@ def run_route_simulation(req: SimulationRunRequest | None = None) -> dict:
         incident_id=req.incident_id if req else None,
     )
     return result.model_dump()
+
+
+class RerouteRequest(BaseModel):
+    origin: Coordinates
+    destination: Coordinates
+
+
+@app.post("/api/simulation/reroute")
+def reroute_active_leg(req: RerouteRequest) -> dict:
+    """Compute a live shortest path on the current disrupted graph from an arbitrary origin to destination."""
+    s = get_state()
+    assert s.network is not None
+    active_dg = s.network.active_digraph()
+    res = shortest_path_between(active_dg, s.network, req.origin, req.destination)
+    if res is None:
+        return {"reachable": False, "travel_time_sec": None, "distance_m": None, "path_coords": []}
+    travel_time_sec, dist_m, path_coords, _ = res
+    return {
+        "reachable": True,
+        "travel_time_sec": travel_time_sec,
+        "distance_m": dist_m,
+        "path_coords": path_coords,
+    }
 
 
 @app.get("/api/coverage/gaps")

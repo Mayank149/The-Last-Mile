@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
-import { HelpCircle, Sparkles, X } from "lucide-react";
+import { useState } from "react";
+import { createPortal } from "react-dom";
+import { HelpCircle, X } from "lucide-react";
 
 interface InfoButtonProps {
   title: string;
@@ -18,14 +19,67 @@ export default function InfoButton({
 }: InfoButtonProps) {
   const [open, setOpen] = useState(false);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open]);
+  const modalContent = open ? (
+    <div
+      className="info-modal-backdrop"
+      onClick={(e) => {
+        e.stopPropagation();
+        setOpen(false);
+      }}
+    >
+      <div
+        className="info-modal-card"
+        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="info-modal-title"
+      >
+        <div className="info-modal-header">
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <HelpCircle size={18} style={{ color: "#38bdf8", flexShrink: 0 }} />
+            <h3 id="info-modal-title" className="info-modal-title">
+              {title}
+            </h3>
+          </div>
+          <button
+            type="button"
+            className="btn btn-xs btn-ghost"
+            onClick={() => setOpen(false)}
+            aria-label="Close help dialog"
+          >
+            <X size={16} />
+          </button>
+        </div>
+
+        <div className="info-modal-body">
+          <p className="info-modal-summary">{summary}</p>
+
+          {steps.length > 0 && (
+            <div className="info-modal-steps">
+              <div className="info-modal-section-label">How to use it</div>
+              <ol>
+                {steps.map((s, idx) => (
+                  <li key={idx}>{s.replace(/^\d+\.\s*/, "")}</li>
+                ))}
+              </ol>
+            </div>
+          )}
+
+          {note && <div className="info-modal-note">{note}</div>}
+        </div>
+
+        <div className="info-modal-footer">
+          <button
+            type="button"
+            className="btn btn-sm btn-primary"
+            onClick={() => setOpen(false)}
+          >
+            Got it
+          </button>
+        </div>
+      </div>
+    </div>
+  ) : null;
 
   return (
     <>
@@ -43,69 +97,7 @@ export default function InfoButton({
         {label && <span>{label}</span>}
       </button>
 
-      {open && (
-        <div
-          className="info-modal-backdrop"
-          onClick={(e) => {
-            e.stopPropagation();
-            setOpen(false);
-          }}
-        >
-          <div
-            className="info-modal-card"
-            onClick={(e) => e.stopPropagation()}
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="info-modal-title"
-          >
-            <div className="info-modal-header">
-              <div className="info-modal-title-wrap">
-                <div className="info-modal-icon-badge">
-                  <Sparkles size={15} />
-                </div>
-                <h3 id="info-modal-title" className="info-modal-title">
-                  {title}
-                </h3>
-              </div>
-              <button
-                type="button"
-                className="btn btn-xs btn-ghost"
-                onClick={() => setOpen(false)}
-                aria-label="Close help dialog"
-              >
-                <X size={15} />
-              </button>
-            </div>
-
-            <div className="info-modal-body">
-              <p className="info-modal-summary">{summary}</p>
-
-              {steps.length > 0 && (
-                <div className="info-modal-steps">
-                  <div className="info-modal-section-label">Operational Sequence</div>
-                  <ol>
-                    {steps.map((s, idx) => (
-                      <li key={idx}>{s}</li>
-                    ))}
-                  </ol>
-                </div>
-              )}
-
-              {note && <div className="info-modal-note">{note}</div>}
-            </div>
-
-            <div className="info-modal-footer">
-              <button
-                type="button"
-                className="btn btn-sm btn-primary"
-                onClick={() => setOpen(false)}
-              >
-                Understood
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {modalContent && createPortal(modalContent, document.body)}
     </>
   );
 }

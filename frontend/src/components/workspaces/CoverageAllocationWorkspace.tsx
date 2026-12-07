@@ -93,7 +93,7 @@ export default function CoverageAllocationWorkspace({
             disabled={busy}
           >
             <Cpu size={14} className={busy ? "spin-icon" : ""} />
-            <span>{busy ? "Solving..." : "Run OR-Tools"}</span>
+            <span>{busy ? "Dispatching..." : "Dispatch"}</span>
           </button>
         </div>
       </div>
@@ -322,7 +322,7 @@ export default function CoverageAllocationWorkspace({
                   disabled={busy}
                 >
                   <Cpu size={12} />
-                  <span>{allocation ? "Re-run Solver" : "Run OR-Tools"}</span>
+                  <span>{allocation ? "Re-Dispatch" : "Dispatch"}</span>
                 </button>
               </div>
 

@@ -25,7 +25,7 @@ from app.models.domain import (  # noqa: E402
 )
 
 
-def test_extract_incident_never_invents_coordinates() -> None:
+def test_extract_incident_auto_pins_clear_landmark_and_returns_ai_fields() -> None:
     res = extract_incident(
         IncidentExtractRequest(
             message="Elderly man trapped in waist-deep water near Ejipura Main Road, needs boat rescue."
@@ -36,8 +36,12 @@ def test_extract_incident_never_invents_coordinates() -> None:
     assert res["urgency"] == "critical"
     assert "elderly" in res["vulnerable_indicators"]
     assert "Ejipura" in res["location_hint"]
-    assert res["coordinates"] is None
-    assert res["verification"] == "unverified_location"
+    assert res["coordinates"] is not None
+    assert res["location_auto_marked"] is True
+    assert res["verification"] == "verified"
+    assert res["ai_summary"]
+    assert len(res["recommended_actions"]) >= 1
+    assert res["recommended_team_tag"]
     assert res["extraction_source"] in ("gemini", "local_fallback")
 
 

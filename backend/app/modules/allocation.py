@@ -10,7 +10,7 @@ except ImportError:
     from ortools.linear_solver.python import pywraplp
 
 from app.config import ENGAGED_ADVANTAGE_THRESHOLD_SEC, ENGAGED_TEAM_BUFFER_SEC
-from app.models.domain import Incident, IncidentStatus, RescueTeam, VerificationStatus
+from app.models.domain import Incident, IncidentStatus, RescueTeam, UrgencyLevel, VerificationStatus
 from app.modules.geospatial import RoadNetwork
 from app.modules.simulation import shortest_path_between
 
@@ -18,6 +18,7 @@ HUMAN_REVIEW_NOTE = (
     "Recommendations require human coordinator approval; no autonomous dispatch is performed."
 )
 PRIORITY_WEIGHT_SEC = 100000.0
+ALTERNATE_CAPABILITY_PENALTY_SEC = 600.0
 
 
 @dataclass
@@ -30,6 +31,7 @@ class TravelOption:
     distance_m: float
     path_coords: list[list[float]]
     is_engaged: bool
+    is_alternate_fallback: bool = False
 
 
 def _team_timing_overhead(team: RescueTeam) -> tuple[bool, float, float]:
@@ -65,12 +67,6 @@ def run_allocation(
             continue
 
         capable_teams = [t for t in eligible_teams if inc.required_capability in t.capabilities]
-        if not capable_teams:
-            ineligible_reasons[inc.id] = (
-                f"No active team supports required capability '{inc.required_capability}'."
-            )
-            continue
-
         any_reachable = False
         for team in capable_teams:
             if team.capacity < inc.estimated_demand:
@@ -92,12 +88,42 @@ def run_allocation(
                     distance_m=dist_m,
                     path_coords=path_coords,
                     is_engaged=is_engaged,
+                    is_alternate_fallback=False,
                 )
                 any_reachable = True
 
+        # Emergency AI fallback: if CRITICAL/HIGH and no capable team is available/reachable, allow alternate team
+        if not any_reachable and inc.urgency in (UrgencyLevel.CRITICAL, UrgencyLevel.HIGH):
+            for team in eligible_teams:
+                if team.capacity < inc.estimated_demand:
+                    continue
+                res = shortest_path_between(active_dg, network, team.coordinates, inc.coordinates)
+                if res is not None:
+                    route_time_sec, dist_m, path_coords, _ = res
+                    is_engaged, wait_sec, buf_sec = _team_timing_overhead(team)
+                    total_eta_sec = round(wait_sec + buf_sec + route_time_sec, 2)
+                    solver_cost_sec = round(
+                        total_eta_sec
+                        + ALTERNATE_CAPABILITY_PENALTY_SEC
+                        + (ENGAGED_ADVANTAGE_THRESHOLD_SEC if is_engaged else 0.0),
+                        2,
+                    )
+                    travel_matrix[(team.id, inc.id)] = TravelOption(
+                        total_eta_sec=total_eta_sec,
+                        solver_cost_sec=solver_cost_sec,
+                        route_travel_time_sec=route_time_sec,
+                        busy_wait_sec=wait_sec,
+                        buffer_sec=buf_sec,
+                        distance_m=dist_m,
+                        path_coords=path_coords,
+                        is_engaged=is_engaged,
+                        is_alternate_fallback=True,
+                    )
+                    any_reachable = True
+
         if not any_reachable:
             ineligible_reasons[inc.id] = (
-                "Unreachable on current disrupted road network or insufficient team capacity."
+                f"No active team supports '{inc.required_capability}' or incident is unreachable on open roads."
             )
             continue
 
@@ -132,7 +158,12 @@ def run_allocation(
 
 
 def _build_assignment_payload(team: RescueTeam, inc: Incident, opt: TravelOption) -> dict:
-    if opt.is_engaged:
+    if opt.is_alternate_fallback:
+        rationale = (
+            f"Emergency alternate unit {team.name} selected by AI (primary '{inc.required_capability}' "
+            f"unavailable; ETA {round(opt.total_eta_sec / 60)} min) for priority-{inc.priority_score} incident."
+        )
+    elif opt.is_engaged:
         rationale = (
             f"Assigned {team.name} (engaged: free in {round(opt.busy_wait_sec / 60)} min + "
             f"{round(opt.buffer_sec / 60)} min buffer + {round(opt.route_travel_time_sec / 60)} min travel; "
@@ -157,6 +188,7 @@ def _build_assignment_payload(team: RescueTeam, inc: Incident, opt: TravelOption
         "travel_time_sec": opt.total_eta_sec,
         "distance_m": opt.distance_m,
         "path_coords": opt.path_coords,
+        "is_alternate_fallback": opt.is_alternate_fallback,
         "rationale": rationale,
     }
 

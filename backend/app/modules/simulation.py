@@ -8,6 +8,7 @@ from app.config import DEGRADED_TIME_MULTIPLIER, DISPATCH_MOBILIZATION_SEC
 from app.models.domain import (
     Coordinates,
     Incident,
+    IncidentStatus,
     RescueTeam,
     RoadEdge,
     RoadStatus,
@@ -137,7 +138,9 @@ def run_simulation(
     target_incidents = [
         inc
         for inc in incidents
-        if inc.coordinates is not None and (incident_id is None or inc.id == incident_id)
+        if inc.coordinates is not None
+        and (incident_id is not None or inc.status != IncidentStatus.RESOLVED)
+        and (incident_id is None or inc.id == incident_id)
     ]
 
     routes: list[RouteComparison] = []

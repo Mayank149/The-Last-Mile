@@ -5,6 +5,7 @@ import {
   fetchCoverageGaps,
   fetchMapRoads,
   fetchScenario,
+  rerouteActiveLeg,
   resetScenario,
   resolveIncidents,
   runAllocation,
@@ -23,6 +24,7 @@ import OverviewWorkspace from "./components/workspaces/OverviewWorkspace";
 import {
   assignmentToDispatchLeg,
   computeLegDispatchStates,
+  evaluateLegPosition,
   type ActiveDispatchLeg,
   type AssignmentDispatchState,
 } from "./utils/eta";
@@ -31,6 +33,7 @@ import type {
   Coordinates,
   CoverageGapsResponse,
   Incident,
+  IncidentExtractionResult,
   RoadEdge,
   RoadStatus,
   RouteComparison,
@@ -72,9 +75,11 @@ export default function App() {
   const [allocation, setAllocation] = useState<AllocationResponse | null>(null);
   const [busy, setBusy] = useState(false);
 
-  // Location Pinning State
+  // Location Pinning & Lifted Intake Draft State (persists across workspace switches)
   const [pickingLocationFor, setPickingLocationFor] = useState<"draft" | string | null>(null);
   const [pickedDraftCoords, setPickedDraftCoords] = useState<Coordinates | null>(null);
+  const [intakeMessage, setIntakeMessage] = useState("");
+  const [intakeDraft, setIntakeDraft] = useState<IncidentExtractionResult | null>(null);
 
   // Real-time Team Dispatch Motion & ETA Clock State
   const [dispatchLegs, setDispatchLegs] = useState<ActiveDispatchLeg[]>([]);
@@ -137,7 +142,7 @@ export default function App() {
     return computeLegDispatchStates(dispatchLegs, dispatchNowMs);
   }, [dispatchLegs, dispatchNowMs]);
 
-  const teamMotionStates: Record<string, "en_route" | "arrived" | "returning" | "at_base"> = useMemo(() => {
+  const teamMotionStates: Record<string, "en_route" | "arrived" | "returning" | "at_base" | "shelter_run"> = useMemo(() => {
     if (dispatchLegs.length === 0) return {};
     const byTeam = new Map<string, AssignmentDispatchState[]>();
     for (const state of Object.values(assignmentDispatchStates)) {
@@ -145,11 +150,14 @@ export default function App() {
       list.push(state);
       byTeam.set(state.teamId, list);
     }
-    const result: Record<string, "en_route" | "arrived" | "returning" | "at_base"> = {};
+    const result: Record<string, "en_route" | "arrived" | "returning" | "at_base" | "shelter_run"> = {};
     for (const [teamId, states] of byTeam.entries()) {
       const hasReturn = states.some((s) => s.kind === "return_to_base");
+      const hasShelter = states.some((s) => s.kind === "shelter_run");
       if (hasReturn) {
         result[teamId] = states.every((s) => s.arrived) ? "at_base" : "returning";
+      } else if (hasShelter) {
+        result[teamId] = states.every((s) => s.arrived) ? "arrived" : "shelter_run";
       } else {
         result[teamId] = states.every((s) => s.arrived) ? "arrived" : "en_route";
       }
@@ -170,7 +178,7 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [dispatchLegs.length, allDispatchedArrived]);
 
-  // ONLY OR-Tools Allocation / Reassignment / Return-to-Base dispatches animate teams along roads.
+  // ONLY OR-Tools Allocation / Reassignment / Return-to-Base / Shelter-Run dispatches animate teams along roads.
   const animationRoutes: AnimationRoute[] = useMemo(() => {
     if (!scenario || dispatchLegs.length === 0) return [];
     const routes: AnimationRoute[] = [];
@@ -183,14 +191,113 @@ export default function App() {
         incidentId: leg.incidentId,
         incidentLabel: leg.incidentLabel,
         pathCoords: leg.pathCoords,
-        color: leg.kind === "return_to_base" ? "#22d3ee" : "#a855f7",
-        type: leg.kind === "return_to_base" ? "return_to_base" : "allocation",
+        color:
+          leg.kind === "return_to_base"
+            ? "#22d3ee"
+            : leg.kind === "shelter_run"
+            ? "#10b981"
+            : "#a855f7",
+        type:
+          leg.kind === "return_to_base"
+            ? "return_to_base"
+            : leg.kind === "shelter_run"
+            ? "shelter_run"
+            : "allocation",
         travelTimeSec: leg.travelTimeSec,
         startedAtMs: leg.startedAtMs,
         preTravelDelaySec: (leg.busyWaitSec ?? 0) + (leg.bufferSec ?? 0),
+        shelterAction: leg.shelterAction,
       });
     }
     return routes;
+  }, [scenario, dispatchLegs]);
+
+  // Periodic Shelter Run: every 25s, a random idle or arrived team shuttles to a shelter to drop evacuees or pick up supplies
+  useEffect(() => {
+    if (!scenario || scenario.shelters.length === 0) return;
+    const timer = window.setInterval(() => {
+      void (async () => {
+        const now = Date.now();
+        const states = computeLegDispatchStates(dispatchLegs, now);
+        const movingTeams = new Set(
+          Object.values(states)
+            .filter((s) => !s.arrived)
+            .map((s) => s.teamId)
+        );
+        const candidates = scenario.teams.filter(
+          (t) => t.availability === "available" && !movingTeams.has(t.id)
+        );
+        if (candidates.length === 0) return;
+
+        const chosenTeam = candidates[Math.floor(Math.random() * candidates.length)];
+        const chosenShelter =
+          scenario.shelters[Math.floor(Math.random() * scenario.shelters.length)];
+        const action: "drop_off" | "pickup_supplies" =
+          Math.random() < 0.6 ? "drop_off" : "pickup_supplies";
+
+        // Start from team's current live location (at incident if arrived, or base)
+        const existingLeg = dispatchLegs.find((l) => l.teamId === chosenTeam.id);
+        const originCoords = existingLeg
+          ? (() => {
+              const p = evaluateLegPosition(existingLeg, now);
+              return { lat: p[0], lon: p[1] };
+            })()
+          : chosenTeam.coordinates;
+
+        try {
+          const routed = await rerouteActiveLeg(originCoords, chosenShelter.coordinates);
+          if (!routed.reachable || routed.path_coords.length < 2 || !routed.travel_time_sec) {
+            return;
+          }
+          const shelterNameShort = chosenShelter.name.replace(" (Simulated)", "");
+          const newLeg: ActiveDispatchLeg = {
+            teamId: chosenTeam.id,
+            teamName: chosenTeam.name,
+            incidentId: chosenShelter.id,
+            incidentLabel:
+              action === "drop_off"
+                ? `Drop Evacuees @ ${shelterNameShort}`
+                : `Pickup Supplies @ ${shelterNameShort}`,
+            kind: "shelter_run",
+            shelterAction: action,
+            pathCoords: routed.path_coords,
+            travelTimeSec: Math.max(routed.travel_time_sec, 60),
+            startedAtMs: now,
+          };
+
+          setDispatchLegs((prev) => [
+            ...prev.filter((l) => l.teamId !== chosenTeam.id),
+            newLeg,
+          ]);
+          setDispatchNowMs(now);
+
+          if (action === "drop_off") {
+            setScenario((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    shelters: prev.shelters.map((sh) =>
+                      sh.id === chosenShelter.id
+                        ? {
+                            ...sh,
+                            simulated_occupancy: Math.min(
+                              sh.capacity,
+                              sh.simulated_occupancy + 4
+                            ),
+                          }
+                        : sh
+                    ),
+                  }
+                : prev
+            );
+          }
+        } catch {
+          // Ignore transient shelter shuttle errors
+        }
+      })();
+    }, 25000);
+
+    return () => window.clearInterval(timer);
   }, [scenario, dispatchLegs]);
 
   // Representative simulated routes per incident when Simulation is run (for reachability/detour visualization)
@@ -265,7 +372,59 @@ export default function App() {
       setRoads(roadRes.edges);
       setSelectedRoad(roadRes.edges.find((e) => e.id === selectedRoad.id) ?? null);
       setSimulation(sim);
-      if (sim.routes.length > 0) {
+
+      // IMPORTANT: If teams are currently moving, reroute each active leg from its CURRENT live position
+      // on the newly disrupted road network (never teleporting back to base or straight to the incident!).
+      if (dispatchLegs.length > 0) {
+        const now = Date.now();
+        const currentStates = computeLegDispatchStates(dispatchLegs, now);
+        const updatedLegs = await Promise.all(
+          dispatchLegs.map(async (leg) => {
+            const state = currentStates[`${leg.teamId}::${leg.incidentId}`];
+            if (state?.arrived || leg.pathCoords.length < 2) {
+              return leg;
+            }
+            const currPos = evaluateLegPosition(leg, now);
+            const destPos = leg.pathCoords[leg.pathCoords.length - 1];
+            const rerouted = await rerouteActiveLeg(
+              { lat: currPos[0], lon: currPos[1] },
+              { lat: destPos[0], lon: destPos[1] }
+            );
+            if (!rerouted.reachable || rerouted.path_coords.length < 2 || rerouted.travel_time_sec === null) {
+              return leg;
+            }
+            return {
+              ...leg,
+              pathCoords: rerouted.path_coords,
+              travelTimeSec: Math.max(rerouted.travel_time_sec, 30),
+              startedAtMs: now,
+              busyWaitSec: 0,
+              bufferSec: 0,
+            };
+          })
+        );
+        setDispatchLegs(updatedLegs);
+        setDispatchNowMs(now);
+
+        if (allocation) {
+          setAllocation((prev) => {
+            if (!prev) return prev;
+            const legByTeam = new Map(updatedLegs.map((l) => [l.teamId, l]));
+            return {
+              ...prev,
+              optimised: {
+                ...prev.optimised,
+                assignments: prev.optimised.assignments.map((a) => {
+                  const l = legByTeam.get(a.team_id);
+                  return l && l.incidentId === a.incident_id
+                    ? { ...a, path_coords: l.pathCoords, travel_time_sec: l.travelTimeSec }
+                    : a;
+                }),
+              },
+            };
+          });
+        }
+      } else if (sim.routes.length > 0) {
         const delayed = sim.routes.find((r) => r.route_status === "detoured_or_delayed");
         setActiveRoute(delayed ?? sim.routes[0]);
       }
@@ -304,8 +463,15 @@ export default function App() {
     setBusy(true);
     try {
       const res = await runAllocation();
+      // Ensure 1 active vehicle/dispatch leg per team (highest priority first) so duplicate team markers never spawn
+      const seenTeams = new Set<string>();
+      const uniqueAssignments = res.optimised.assignments.filter((a) => {
+        if (seenTeams.has(a.team_id)) return false;
+        seenTeams.add(a.team_id);
+        return true;
+      });
       await activateDispatch(
-        res.optimised.assignments.map((a) => ({
+        uniqueAssignments.map((a) => ({
           team_id: a.team_id,
           incident_id: a.incident_id,
         }))
@@ -315,7 +481,7 @@ export default function App() {
       setScenario(scen);
       setAllocation(res);
       setActiveRoute(null);
-      setDispatchLegs(res.optimised.assignments.map((a) => assignmentToDispatchLeg(a, now)));
+      setDispatchLegs(uniqueAssignments.map((a) => assignmentToDispatchLeg(a, now)));
       setDispatchNowMs(now);
     } finally {
       setBusy(false);
@@ -423,6 +589,10 @@ export default function App() {
         incidents: [newIncident, ...prev.incidents.filter((i) => i.id !== newIncident.id)],
       };
     });
+    // If dispatch is already active and the new incident is verified, re-run dispatch so critical incidents get priority
+    if (allocation && newIncident.verification === "verified") {
+      void handleRunAllocation();
+    }
   }
 
   const unverifiedIncidentCount = useMemo(() => {
@@ -564,6 +734,10 @@ export default function App() {
             {activeWorkspace === "intake" && (
               <IntakeWorkspace
                 incidents={incidents}
+                message={intakeMessage}
+                onChangeMessage={setIntakeMessage}
+                draft={intakeDraft}
+                onChangeDraft={setIntakeDraft}
                 onIncidentCreated={handleIncidentCreated}
                 pickedDraftCoords={pickedDraftCoords}
                 onClearPickedDraftCoords={() => setPickedDraftCoords(null)}

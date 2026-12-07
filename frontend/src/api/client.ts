@@ -64,6 +64,21 @@ export function runSimulation(
   });
 }
 
+export function rerouteActiveLeg(
+  origin: Coordinates,
+  destination: Coordinates
+): Promise<{
+  reachable: boolean;
+  travel_time_sec: number | null;
+  distance_m: number | null;
+  path_coords: [number, number][];
+}> {
+  return requestJson("/simulation/reroute", {
+    method: "POST",
+    body: JSON.stringify({ origin, destination }),
+  });
+}
+
 export function extractIncident(message: string): Promise<IncidentExtractionResult> {
   return requestJson<IncidentExtractionResult>("/incidents/extract", {
     method: "POST",
@@ -77,6 +92,7 @@ export function createIncident(payload: {
   need_type: string;
   urgency: UrgencyLevel;
   priority_score: number;
+  required_capability?: string;
   location_hint: string;
   uncertainty_notes: string;
   vulnerable_indicators: string[];
@@ -84,6 +100,10 @@ export function createIncident(payload: {
   confidence: number;
   operator_confirmed: boolean;
   extraction_source: "gemini" | "local_fallback" | "manual";
+  ai_summary?: string;
+  recommended_actions?: string[];
+  recommended_team_tag?: string;
+  location_auto_marked?: boolean;
 }): Promise<Incident> {
   return requestJson<Incident>("/incidents", {
     method: "POST",

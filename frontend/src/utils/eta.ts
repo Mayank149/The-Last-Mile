@@ -12,7 +12,8 @@ export interface ActiveDispatchLeg {
   teamName: string;
   incidentId: string;
   incidentLabel: string;
-  kind: "incident" | "return_to_base";
+  kind: "incident" | "return_to_base" | "shelter_run";
+  shelterAction?: "drop_off" | "pickup_supplies";
   pathCoords: [number, number][];
   travelTimeSec: number;
   startedAtMs: number;
@@ -25,11 +26,50 @@ export interface ActiveDispatchLeg {
 export interface AssignmentDispatchState {
   teamId: string;
   incidentId: string;
-  kind: "incident" | "return_to_base";
+  kind: "incident" | "return_to_base" | "shelter_run";
   totalEtaSec: number;
   remainingEtaSec: number;
   progress: number; // 0..1
   arrived: boolean;
+}
+
+/** Evaluate a leg's current [lat, lon] coordinate at `nowMs`. */
+export function evaluateLegPosition(leg: ActiveDispatchLeg, nowMs: number): [number, number] {
+  const pts = leg.pathCoords;
+  if (pts.length === 0) return [0, 0];
+  if (pts.length === 1) return pts[0];
+
+  const elapsedSimSec = Math.max(0, (nowMs - leg.startedAtMs) / 1000) * SIM_TIME_SCALE;
+  const totalSec = Math.max(leg.travelTimeSec || 60, 1);
+  const preDelay = Math.min((leg.busyWaitSec ?? 0) + (leg.bufferSec ?? 0), Math.max(0, totalSec - 1));
+  const travelWindow = Math.max(totalSec - preDelay, 1);
+  const fraction =
+    elapsedSimSec <= preDelay
+      ? 0
+      : Math.min(Math.max((elapsedSimSec - preDelay) / travelWindow, 0), 1);
+
+  if (fraction <= 0) return pts[0];
+  if (fraction >= 1) return pts[pts.length - 1];
+
+  const cum: number[] = [0];
+  for (let i = 1; i < pts.length; i++) {
+    cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+  }
+  const totalDist = cum[cum.length - 1] || 0;
+  if (totalDist === 0) return pts[0];
+
+  const target = fraction * totalDist;
+  for (let i = 1; i < cum.length; i++) {
+    if (cum[i] >= target) {
+      const segLen = cum[i] - cum[i - 1];
+      const f = segLen > 0 ? (target - cum[i - 1]) / segLen : 0;
+      return [
+        pts[i - 1][0] + (pts[i][0] - pts[i - 1][0]) * f,
+        pts[i - 1][1] + (pts[i][1] - pts[i - 1][1]) * f,
+      ];
+    }
+  }
+  return pts[pts.length - 1];
 }
 
 export function getAssignmentKey(teamId: string, incidentId: string): string {

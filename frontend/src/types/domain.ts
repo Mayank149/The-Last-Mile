@@ -26,6 +26,10 @@ export interface Incident {
   verification: VerificationStatus;
   status: IncidentStatus;
   extraction_source: "gemini" | "local_fallback" | "manual" | "synthetic_seed";
+  ai_summary?: string;
+  recommended_actions?: string[];
+  recommended_team_tag?: string;
+  location_auto_marked?: boolean;
 }
 
 export interface RescueTeam {
@@ -140,6 +144,10 @@ export interface IncidentExtractionResult {
   coordinates: Coordinates | null;
   verification: VerificationStatus;
   extraction_source: "gemini" | "local_fallback";
+  ai_summary?: string;
+  recommended_actions?: string[];
+  recommended_team_tag?: string;
+  location_auto_marked?: boolean;
 }
 
 export interface ZoneGapAssessment {
@@ -178,6 +186,7 @@ export interface AllocationAssignment {
   travel_time_sec: number;
   distance_m: number;
   path_coords: [number, number][];
+  is_alternate_fallback?: boolean;
   rationale: string;
 }
 
@@ -192,6 +201,7 @@ export interface ReassignedDispatchRoute {
   travel_time_sec: number;
   distance_m: number;
   path_coords: [number, number][];
+  is_alternate_fallback?: boolean;
   rationale: string;
 }
 

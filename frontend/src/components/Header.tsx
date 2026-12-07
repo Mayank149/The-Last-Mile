@@ -107,7 +107,7 @@ export default function Header({
               "1. Review Incidents: Critical & High incidents pulse on the map and 3D sector scanner. Unverified reports (like INC-106) must be pinned by an operator before dispatch.",
               "2. Test Road Disruptions: Click any road segment on the map to Degrade (3x travel time) or Block it, then click 'Simulate Routes' to see reachability & detours (no teams move yet).",
               "3. Analyze Coverage Gaps: Click 'Analyze' to score zones for response blindspots and reporting uncertainty.",
-              "4. Dispatch Teams (OR-Tools): Click 'Dispatch (OR-Tools)' to compute optimal team-to-incident assignments and watch each vehicle travel along real roads to its assigned incident.",
+              "4. Dispatch Teams: Click 'Dispatch' to compute optimal team-to-incident assignments and watch each vehicle travel along real roads to its assigned incident.",
             ]}
             note="All incidents, teams, shelters, and disruptions are synthetic for demonstration. Human review is required before any dispatch."
           />

@@ -33,7 +33,7 @@ interface OperationsWorkspaceProps {
   teams: RescueTeam[];
   allocation?: AllocationResponse | null;
   assignmentDispatchStates?: Record<string, AssignmentDispatchState>;
-  teamMotionStates?: Record<string, "en_route" | "arrived" | "returning" | "at_base">;
+  teamMotionStates?: Record<string, "en_route" | "arrived" | "returning" | "at_base" | "shelter_run">;
   onResolveIncidents?: (incidentIds: string[]) => void;
   selectedRoad: RoadEdge | null;
   onSelectRoad: (road: RoadEdge | null) => void;

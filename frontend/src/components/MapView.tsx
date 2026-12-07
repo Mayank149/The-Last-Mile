@@ -26,10 +26,11 @@ export interface AnimationRoute {
   incidentLabel: string;
   pathCoords: [number, number][];
   color: string;
-  type: "simulation" | "allocation" | "return_to_base";
+  type: "simulation" | "allocation" | "return_to_base" | "shelter_run";
   travelTimeSec: number;
   startedAtMs: number;
   preTravelDelaySec?: number;
+  shelterAction?: "drop_off" | "pickup_supplies";
 }
 
 interface RouteGeometry {
@@ -44,7 +45,7 @@ interface AnimatedRouteEntry {
   shortName: string;
   incidentId: string;
   incidentLabel: string;
-  type: "simulation" | "allocation" | "return_to_base";
+  type: "simulation" | "allocation" | "return_to_base" | "shelter_run";
   geom: RouteGeometry;
   travelTimeSec: number;
   startedAtMs: number;
@@ -57,12 +58,15 @@ interface AnimatedRouteEntry {
 
 function buildMarkerLabel(
   shortName: string,
-  type: "simulation" | "allocation" | "return_to_base",
+  type: "simulation" | "allocation" | "return_to_base" | "shelter_run",
   arrived: boolean,
   remainingSec: number
 ): string {
   if (type === "return_to_base") {
     return arrived ? `${shortName} · AT BASE` : `${shortName} · BASE ${formatEta(remainingSec)}`;
+  }
+  if (type === "shelter_run") {
+    return arrived ? `${shortName} · AT SHELTER` : `${shortName} · SHELTER ${formatEta(remainingSec)}`;
   }
   return arrived ? `${shortName} · ARRIVED` : `${shortName} · ${formatEta(remainingSec)}`;
 }
@@ -70,37 +74,36 @@ function buildMarkerLabel(
 function buildMarkerPopupHtml(
   teamName: string,
   incidentLabel: string,
-  type: "simulation" | "allocation" | "return_to_base",
+  type: "simulation" | "allocation" | "return_to_base" | "shelter_run",
   arrived: boolean,
   remainingSec: number
 ): string {
   if (type === "return_to_base") {
-    if (arrived) {
-      return (
-        `<strong>${teamName}</strong><br/>` +
-        `Status: <strong style="color:#10b981">At Base</strong><br/>` +
-        `<small>Available for next dispatch</small>`
-      );
-    }
-    return (
-      `<strong>${teamName}</strong><br/>` +
-      `Returning to <strong>Base</strong><br/>` +
-      `<small>Live ETA: <strong>${formatEta(remainingSec)}</strong></small>`
-    );
+    return `<div class="tactical-popup">
+      <div class="tp-header"><strong>${teamName}</strong><span class="tp-badge tp-badge-ok">${
+      arrived ? "AT BASE" : `ETA ${formatEta(remainingSec)}`
+    }</span></div>
+      <div class="tp-row"><span>Mission</span><strong>${
+        arrived ? "Available for next dispatch" : "Returning to Base"
+      }</strong></div>
+    </div>`;
   }
-  const routeTag = type === "allocation" ? "Allocated Route" : "Simulated Route";
-  if (arrived) {
-    return (
-      `<strong>${teamName}</strong><br/>` +
-      `Status: <strong style="color:#10b981">Arrived</strong> at <strong>${incidentLabel}</strong><br/>` +
-      `<small>On scene · ${routeTag}</small>`
-    );
+  if (type === "shelter_run") {
+    return `<div class="tactical-popup">
+      <div class="tp-header"><strong>${teamName}</strong><span class="tp-badge tp-badge-ok">${
+      arrived ? "AT SHELTER" : `ETA ${formatEta(remainingSec)}`
+    }</span></div>
+      <div class="tp-row"><span>Shuttle</span><strong>${incidentLabel}</strong></div>
+    </div>`;
   }
-  return (
-    `<strong>${teamName}</strong><br/>` +
-    `En route → <strong>${incidentLabel}</strong><br/>` +
-    `<small>Live ETA: <strong>${formatEta(remainingSec)}</strong> · ${routeTag}</small>`
-  );
+  const routeTag = type === "allocation" ? "Dispatched Route" : "Simulated Route";
+  return `<div class="tactical-popup">
+    <div class="tp-header"><strong>${teamName}</strong><span class="tp-badge ${
+    arrived ? "tp-badge-ok" : "tp-badge-info"
+  }">${arrived ? "ON SCENE" : `ETA ${formatEta(remainingSec)}`}</span></div>
+    <div class="tp-row"><span>Target</span><strong>${incidentLabel}</strong></div>
+    <div class="tp-row"><span>Mode</span><span>${routeTag}</span></div>
+  </div>`;
 }
 
 function buildAllocationPolylinePopupHtml(
@@ -223,6 +226,7 @@ export default function MapView({
   const animFrameRef = useRef<number | null>(null);
   const animMarkersRef = useRef<Map<string, AnimatedRouteEntry>>(new Map());
   const animLayerRef = useRef<L.LayerGroup | null>(null);
+  const lastTrailUpdateRef = useRef<number>(0);
   const allocatedPolylinesRef = useRef<
     Map<string, { poly: L.Polyline; assignment: AllocationAssignment; lastKey: string }>
   >(new Map());
@@ -247,6 +251,7 @@ export default function MapView({
       center: [centerLat, centerLon],
       zoom: 15,
       zoomControl: false,
+      preferCanvas: true,
     });
 
     // Compact vertical map controls in the top-right corner
@@ -443,17 +448,10 @@ export default function MapView({
       if (!r.reachable || r.path_coords.length === 0) continue;
       L.polyline(r.path_coords, {
         color: r.route_status === "detoured_or_delayed" ? "#facc15" : "#22c55e",
-        weight: 5,
-        opacity: 0.92,
-      })
-        .bindPopup(
-          `<strong>Sim Reachability: ${r.team_name} → ${r.incident_id.toUpperCase()}</strong><br/>` +
-            `Modelled: ${formatDuration(r.current_travel_time_sec ?? 0)} (Baseline: ${formatDuration(
-              r.baseline_travel_time_sec ?? 0
-            )})<br/>` +
-            `<small>${r.note}</small>`
-        )
-        .addTo(groups.routes);
+        weight: 4.5,
+        opacity: 0.85,
+        interactive: false,
+      }).addTo(groups.routes);
     }
 
     for (const a of allocationAssignments) {
@@ -468,34 +466,20 @@ export default function MapView({
       const poly = L.polyline(a.path_coords, {
         color: "#a855f7",
         weight: 4,
-        opacity: 0.8,
+        opacity: 0.78,
         dashArray: "8 4",
-      })
-        .bindPopup(buildAllocationPolylinePopupHtml(a, state))
-        .addTo(groups.routes);
+        interactive: false,
+      }).addTo(groups.routes);
       allocatedPolylinesRef.current.set(key, { poly, assignment: a, lastKey: statusKey });
     }
 
     if (activeRoute && activeRoute.reachable && activeRoute.path_coords.length > 0) {
-      const activeKey = getAssignmentKey(activeRoute.team_id, activeRoute.incident_id);
-      const activeDispatch = assignmentDispatchStates[activeKey];
-      const activeMeta = activeDispatch?.arrived
-        ? `Status: <strong style="color:#10b981">Arrived</strong>`
-        : activeDispatch
-        ? `Live ETA: <strong>${formatEta(activeDispatch.remainingEtaSec)}</strong>`
-        : `Modelled: ${formatDuration(activeRoute.current_travel_time_sec ?? 0)} (Baseline: ${formatDuration(
-            activeRoute.baseline_travel_time_sec ?? 0
-          )})`;
-
       L.polyline(activeRoute.path_coords, {
         color: activeRoute.route_status === "detoured_or_delayed" ? "#facc15" : "#22c55e",
-        weight: 5.5,
-        opacity: 0.95,
-      })
-        .bindPopup(
-          `<strong>${activeRoute.team_name} → ${activeRoute.incident_label}</strong><br/>${activeMeta}`
-        )
-        .addTo(groups.routes);
+        weight: 5,
+        opacity: 0.92,
+        interactive: false,
+      }).addTo(groups.routes);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeRoute, allocationAssignments, simulationPreviewRoutes, layers.routes]);
@@ -516,23 +500,37 @@ export default function MapView({
     }
   }, [assignmentDispatchStates]);
 
-  // Render Shelters
+  // Render Shelters with proper Relief Camp / Tent + Medical Cross Symbol
   useEffect(() => {
     const groups = layerGroupsRef.current;
     if (!groups) return;
     groups.shelters.clearLayers();
     if (!layers.shelters) return;
 
+    const shelterSvg = `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V9l7-6 7 6v12"/><path d="M12 10v5M9.5 12.5h5"/></svg>`;
+
     for (const sh of shelters) {
-      L.circleMarker([sh.coordinates.lat, sh.coordinates.lon], {
-        radius: 7,
-        color: "#064e3b",
-        weight: 2,
-        fillColor: "#10b981",
-        fillOpacity: 0.95,
+      const pct = sh.capacity > 0 ? Math.round((sh.simulated_occupancy / sh.capacity) * 100) : 0;
+      const icon = L.divIcon({
+        className: "shelter-beacon-wrapper",
+        html: `<div class="shelter-marker-outer">
+          <div class="shelter-marker-dot">${shelterSvg}</div>
+          <div class="shelter-marker-tag">${sh.simulated_occupancy}/${sh.capacity}</div>
+        </div>`,
+        iconSize: [56, 36],
+        iconAnchor: [28, 12],
+      });
+
+      L.marker([sh.coordinates.lat, sh.coordinates.lon], {
+        icon,
+        zIndexOffset: 420,
       })
         .bindPopup(
-          `<strong>${sh.name}</strong><br/>Occupancy: ${sh.simulated_occupancy} / ${sh.capacity} (Simulated)`
+          `<div class="tactical-popup">
+            <div class="tp-header"><strong>${sh.name.replace(" (Simulated)", "")}</strong><span class="tp-badge tp-badge-ok">${pct}% FULL</span></div>
+            <div class="tp-row"><span>Occupancy</span><strong>${sh.simulated_occupancy} / ${sh.capacity} (Simulated)</strong></div>
+            <div class="tp-row"><span>Role</span><span>Evacuee Drop-off &amp; Resupply</span></div>
+          </div>`
         )
         .addTo(groups.shelters);
     }
@@ -570,9 +568,14 @@ export default function MapView({
         zIndexOffset: isAvailable ? 500 : 450,
       })
         .bindPopup(
-          `<strong>${team.name}</strong> (${spec.vehicleLabel})<br/>` +
-            `Status: <strong>${team.availability.toUpperCase()}</strong> | Capacity: ${team.capacity}<br/>` +
-            `Capabilities: ${team.capabilities.join(", ")}`
+          `<div class="tactical-popup">
+            <div class="tp-header"><strong>${team.name}</strong><span class="tp-badge ${
+            isAvailable ? "tp-badge-ok" : "tp-badge-warn"
+          }">${team.availability.toUpperCase()}</span></div>
+            <div class="tp-row"><span>Vehicle</span><strong>${spec.vehicleLabel}</strong></div>
+            <div class="tp-row"><span>Capacity</span><strong>${team.capacity} units</strong></div>
+            <div class="tp-row"><span>Capabilities</span><span>${team.capabilities.join(", ")}</span></div>
+          </div>`
         )
         .addTo(groups.teams);
     }
@@ -614,6 +617,15 @@ export default function MapView({
       const unverifiedCls =
         !isResolved && inc.verification !== "verified" ? " incident-beacon--unverified" : "";
       const resolvedCls = isResolved ? " incident-beacon--resolved" : "";
+      const capTagMap: Record<string, string> = {
+        boat_rescue: "RAFT",
+        medical_aid: "AMBULANCE",
+        evacuation: "EVAC",
+        food_water: "TRUCK",
+        shelter: "TRUCK",
+        assessment: "RECON",
+      };
+      const needTeamTag = capTagMap[inc.required_capability] ?? "RECON";
 
       const icon = L.divIcon({
         className: "incident-beacon-wrapper",
@@ -623,10 +635,12 @@ export default function MapView({
           <div class="incident-beacon-ring"${isResolved ? ' style="animation:none;opacity:0;"' : ""}></div>
           <div class="incident-beacon-ring-secondary"${isResolved ? ' style="animation:none;opacity:0;"' : ""}></div>
           <div class="incident-beacon-core">${getBeaconSvg(inc.urgency)}</div>
-          <div class="incident-beacon-tag">${inc.id.toUpperCase()} · ${badgeText}</div>
+          <div class="incident-beacon-tag">${inc.id.toUpperCase()} · ${badgeText}${
+            isResolved ? "" : ` · ${needTeamTag}`
+          }</div>
         </div>`,
-        iconSize: [72, 46],
-        iconAnchor: [36, 18],
+        iconSize: [110, 46],
+        iconAnchor: [55, 18],
       });
 
       L.marker([inc.coordinates.lat, inc.coordinates.lon], {
@@ -634,10 +648,18 @@ export default function MapView({
         zIndexOffset: inc.urgency === "critical" ? 800 : inc.urgency === "high" ? 700 : 600,
       })
         .bindPopup(
-          `<strong>${inc.id.toUpperCase()} (${inc.urgency.toUpperCase()})</strong><br/>` +
-            `${inc.location_hint}<br/>` +
-            `Need: ${inc.need_type} | Verification: ${inc.verification}<br/>` +
-            `<small>${inc.original_message}</small>`
+          `<div class="tactical-popup">
+            <div class="tp-header"><strong>${inc.id.toUpperCase()}</strong><span class="tp-badge tp-badge-${
+            isResolved ? "ok" : inc.urgency
+          }">${isResolved ? "RESOLVED" : inc.urgency.toUpperCase()}</span></div>
+            <div class="tp-row"><span>Location</span><strong>${inc.location_hint}</strong></div>
+            <div class="tp-row"><span>Needs Team</span><strong>${
+              inc.recommended_team_tag || needTeamTag
+            } (${inc.need_type})</strong></div>
+            <div class="tp-row"><span>Verification</span><span>${inc.verification}</span></div>
+            ${inc.ai_summary ? `<div class="tp-summary">${inc.ai_summary}</div>` : ""}
+            <div class="tp-raw">${inc.original_message}</div>
+          </div>`
         )
         .addTo(groups.incidents);
     }
@@ -727,6 +749,10 @@ export default function MapView({
   const applyProgressToMarkers = useCallback(
     (nowMs: number) => {
       let allDone = true;
+      const shouldUpdateTrails = nowMs - lastTrailUpdateRef.current >= 65;
+      if (shouldUpdateTrails) {
+        lastTrailUpdateRef.current = nowMs;
+      }
       for (const entry of animMarkersRef.current.values()) {
         const elapsedSimSec = Math.max(0, (nowMs - entry.startedAtMs) / 1000) * SIM_TIME_SCALE;
         const routeDurationSec = Math.max(entry.travelTimeSec || 60, 1);
@@ -775,7 +801,7 @@ export default function MapView({
             onTeamArrivedRef.current?.(entry.teamId);
           }
         }
-        if (entry.trail) {
+        if (entry.trail && (shouldUpdateTrails || arrived)) {
           entry.trail.setLatLngs(trailCoords);
         }
       }
@@ -796,9 +822,12 @@ export default function MapView({
     if (animationRoutes.length === 0) return;
 
     const nowMs = Date.now();
+    const seenAnimTeams = new Set<string>();
 
     for (const route of animationRoutes) {
       if (route.pathCoords.length < 2) continue;
+      if (seenAnimTeams.has(route.teamId)) continue;
+      seenAnimTeams.add(route.teamId);
 
       const geom = buildRouteGeometry(route.pathCoords);
       const startPos = route.pathCoords[0];
@@ -814,12 +843,13 @@ export default function MapView({
 
       let trail: L.Polyline | null = null;
       if (layers.routes) {
-        // Ghost path showing the full planned route (faded)
+        // Ghost path showing the full planned route (non-interactive so roads underneath stay clickable)
         L.polyline(route.pathCoords, {
           color: route.color,
           weight: 2,
           opacity: 0.25,
           dashArray: "6 4",
+          interactive: false,
         }).addTo(animLayer);
 
         // Trail polyline showing the path already traversed
@@ -827,6 +857,7 @@ export default function MapView({
           color: route.color,
           weight: 4,
           opacity: 0.9,
+          interactive: false,
         }).addTo(animLayer);
       }
 
@@ -923,40 +954,40 @@ export default function MapView({
   return (
     <div className="map-container">
       <div ref={containerRef} className="map-leaflet-mount" />
-      <div className="map-legend">
-        <strong>Tactical Legend (Synthetic Overlay)</strong>
-        <div className="legend-item">
-          <span className="dot dot-animated" style={{ background: "#fb7185" }} /> Critical Incident
+      <div className="map-legend map-legend--compact">
+        <div className="legend-title">Tactical Legend</div>
+        <div className="legend-grid">
+          <div className="legend-item">
+            <span className="dot dot-animated" style={{ background: "#fb7185" }} /> Critical
+          </div>
+          <div className="legend-item">
+            <span className="dot dot-animated" style={{ background: "#fb923c" }} /> High
+          </div>
+          <div className="legend-item">
+            <span className="dot" style={{ background: "#facc15" }} /> Medium
+          </div>
+          <div className="legend-item">
+            <span className="dot" style={{ background: "#34d399" }} /> Shelter / Low
+          </div>
+          <div className="legend-item">
+            <span className="dot" style={{ background: "#0284c7" }} /> Raft
+          </div>
+          <div className="legend-item">
+            <span className="dot" style={{ background: "#e11d48" }} /> Ambulance
+          </div>
+          <div className="legend-item">
+            <span className="dot" style={{ background: "#ea580c" }} /> Rescue Truck
+          </div>
+          <div className="legend-item">
+            <span className="dot" style={{ background: "#64748b" }} /> Busy / Recon
+          </div>
+          <div className="legend-item">
+            <span className="legend-line" style={{ background: "#22c55e" }} /> Sim Open
+          </div>
+          <div className="legend-item">
+            <span className="legend-line" style={{ background: "#a855f7" }} /> Dispatched
+          </div>
         </div>
-        <div className="legend-item">
-          <span className="dot dot-animated" style={{ background: "#fb923c" }} /> High Incident
-        </div>
-        <div className="legend-item">
-          <span className="dot" style={{ background: "#facc15" }} /> Medium Incident
-        </div>
-        <div className="legend-item">
-          <span className="dot" style={{ background: "#34d399" }} /> Low Incident
-        </div>
-        <div className="legend-item">
-          <span className="dot" style={{ background: "#818cf8" }} /> Rescue Team
-        </div>
-        <div className="legend-item">
-          <span className="dot" style={{ background: "#34d399" }} /> Shelter (Simulated)
-        </div>
-        <div className="legend-item">
-          <span className="dot" style={{ background: "#22d3ee" }} /> OSM Road Segment
-        </div>
-        {animationRoutes.length > 0 && (
-          <>
-            <div className="legend-divider" />
-            <div className="legend-item">
-              <span className="dot dot-animated" style={{ background: "#34d399" }} /> Team In Motion (Sim)
-            </div>
-            <div className="legend-item">
-              <span className="dot dot-animated" style={{ background: "#a855f7" }} /> Team In Motion (Alloc)
-            </div>
-          </>
-        )}
       </div>
     </div>
   );
