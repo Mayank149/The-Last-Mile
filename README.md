@@ -1,69 +1,94 @@
 # THE LAST MILE
 
-**AI-Assisted Emergency Response Intelligence & Resource Allocation Prototype**
+**AI-Assisted Urban Flood Response Intelligence, Routing & Resource Allocation**
 
-> **IMPORTANT DISCLAIMER (SYNTHETIC DEMO):**
-> All emergency reports, rescue teams, shelters, and road disruptions in this prototype are **synthetic and simulated** for hackathon decision-support demonstration. The road network geometry is extracted from OpenStreetMap (`© OpenStreetMap contributors`, ODbL) for a bounded area in **Koramangala & Ejipura, Bengaluru, India**. This prototype must **not** be used for real emergency operations.
-
----
-
-## 1. Architecture (Modular Monolith)
-
-- **Frontend (`frontend/`)**: React + TypeScript + Vite + Leaflet (`OpenStreetMap` tiles with attribution).
-- **Backend (`backend/`)**: Python + FastAPI modular monolith with isolated domain modules:
-  - `app/modules/geospatial.py`: Loads the prepared OSMnx road network (`1766` nodes, `4449` edges) into a NetworkX `MultiDiGraph` / `DiGraph`.
-  - `app/modules/simulation.py`: Applies road closures (`blocked`) and flood degradations (`degraded`, `3.0x` travel-time multiplier), and computes shortest paths vs baseline.
-  - `app/modules/incidents.py`: Extracts structured incident fields from unstructured text using **Gemini API** (`GEMINI_API_KEY`) with strict Pydantic JSON validation and **deterministic local fallback**. Never invents coordinates; unverified locations remain `unverified_location` until operator confirmation.
-  - `app/modules/coverage.py`: Scores predefined geographic zones for potential response gaps using:
-    - `0.35 × coverage_deficit` + `0.30 × accessibility_deficit` + `0.20 × reporting_uncertainty` + `0.15 × resource_deficit`
-    - Sparse reporting is treated as **information uncertainty**, never as proof of unmet demand or victim counts.
-  - `app/modules/allocation.py`: Uses **Google OR-Tools** (`SCIP`/`CBC` MILP) to recommend team-to-incident assignments under availability, capability, and capacity constraints, compared against a greedy nearest-eligible-team baseline. Requires human coordinator review; no autonomous dispatch.
+> ## 30-Second Executive Summary
+> **The Problem:** During urban floods (like Bengaluru's monsoon waterlogging), emergency calls arrive as messy text, roads flood unpredictably, and low-connectivity neighborhoods go silent—causing naive first-come-first-served dispatch to miss critical emergencies and blindspots.
+>
+> **Our Solution:** **THE LAST MILE** pairs a **deterministic geospatial & optimization core** (real OpenStreetMap road graph + NetworkX shortest-path simulation + Google OR-Tools MILP dispatch) with **Gemini AI** for structured report triage and **AOMI**—an interactive operations copilot that locates landmarks, routes vehicles, and **critiques suboptimal human decisions**.
+>
+> **Why It Matters:**
+> - **Zero Hallucinated Dispatch:** Algorithms—not LLMs—calculate routes, travel times, and team assignments; AI never invents coordinates for vague reports.
+> - **Live Mid-Dispatch Rerouting:** Block a flooded road while vehicles are moving and teams immediately detour from their live GPS position.
+> - **Uncertainty-Aware Blindspots:** Sparse reporting is treated as *information uncertainty*, never as proof that nobody needs help.
 
 ---
 
-## 2. Local Setup & Run Instructions
+## Platform Tour
 
-### Prerequisites
-- Python 3.12+
-- Node.js 20+ and npm
+### 1. Command Cockpit & Live Situational Map
+Real OpenStreetMap road network for **Koramangala & Ejipura, Bengaluru** (`1,766` intersections, `4,449` road segments) with severity-coded pulsing incident beacons (`CRIT`, `HIGH`, `MED`), vehicle-specific rescue icons (**Rafts, Ambulances, Rescue Trucks, Recon**), spread-out **Relief Shelters**, and a **3D Sector Scanner**.
 
-### 1. Backend
+![Command Cockpit Overview](docs/screenshots/command-cockpit-overview.png)
+
+### 2. Real-Time Fleet Tracking, Simulation & OR-Tools Dispatch
+Separate **Route Simulation** (tests road reachability & detours without moving teams) from **OR-Tools Dispatch** (optimizes capability-matched assignments, handles shelter drop-off/resupply shuttles, and tracks live ETAs).
+
+![Live Fleet & Dispatch Controls](docs/screenshots/live-fleet-dispatch-controls.png)
+
+### 3. AOMI — Advanced Operational Management Intelligence
+An independent AI operations copilot with live map access. Ask AOMI about blocked roads, optimal paths, or coverage gaps; instruct it to mark locations or assign teams—and it **actively critiques risky or mismatched decisions** (e.g., capability mismatches or closing primary arterials) with better alternatives.
+
+![AOMI AI Operations Copilot](docs/screenshots/aomi-assistant-workspace.png)
+
+### 4. AI Incident Intake & Triage (FR-01)
+Extracts urgency, needed vehicle tag, concise operational summary, and recommended actions from raw distress messages via **Gemini API** (with deterministic local fallback). Clear landmarks auto-pin on the map; ambiguous calls stay `unverified_location` until an operator pins them.
+
+![AI Incident Intake](docs/screenshots/ai-incident-intake.png)
+
+### 5. Road Disruptions & Operations Queue (FR-02 / FR-03)
+Search all `4,449` OSM road segments, simulate closures (`Blocked`) or flood slowdowns (`Degraded 3×`), inspect before/after travel times, and manage the incident resolution queue.
+
+![Operations & Road Disruptions](docs/screenshots/operations-road-disruptions.png)
+
+---
+
+## Modular Monolith Architecture
+
+| Layer | Tech Stack | Responsibility |
+| :--- | :--- | :--- |
+| **Frontend** | React 18, TypeScript, Vite, Leaflet (`Canvas` renderer) | Command Cockpit, AOMI Copilot, Intake, Operations, Gaps & Dispatch |
+| **Backend** | Python 3.12, FastAPI, Pydantic v2 | REST API, validation, in-memory scenario state |
+| **Road Graph** | OSMnx, NetworkX | Bounded Bengaluru road network (`1,766` nodes, `4,449` edges) & live rerouting |
+| **Optimization** | Google OR-Tools (`SCIP`/`CBC` MILP) | Capability/capacity-constrained dispatch vs greedy baseline |
+| **AI & Triage** | Google Gemini API (`v1beta`) + Local Fallback | Report extraction, landmark auto-pinning, AOMI copilot & critique |
+
+---
+
+## Quick Start (Local Demo)
+
+### 1. Backend (FastAPI)
 ```powershell
 pip install -r backend\requirements.txt
 # Optional: copy backend\.env.example to backend\.env and add GEMINI_API_KEY
-# (If omitted, deterministic local fallback extraction is used automatically.)
+# (Works offline automatically using deterministic local fallback if omitted)
 cd backend
 uvicorn app.main:app --reload --port 8000
 ```
 
-### 2. Frontend
+### 2. Frontend (React + Vite)
 ```powershell
 cd frontend
 npm install
 npm run dev
 ```
-Open `http://localhost:5173` in your browser.
-
-### 3. Re-extract OSM Road Network (Optional — Preloaded JSON Included)
-```powershell
-python backend\scripts\extract_osm.py
-```
+Open **`http://localhost:5173`** in your browser.
 
 ---
 
-## 3. Running Tests
+## Verification & Tests
 ```powershell
+# Backend test suite (16 tests across all modules + AOMI)
 python -m pytest -p no:anyio -p no:langsmith backend/tests -v
-```
-Frontend production build check:
-```powershell
+
+# Frontend TypeScript & production build check
 cd frontend
 npm run build
 ```
 
 ---
 
-## 4. Declared Assumptions & Limitations
-- **Real vs Synthetic Data**: Base road geometry and road classes come from OpenStreetMap; all incidents, rescue teams, shelters, zone reporting counts, and road disruptions are synthetic.
-- **Modelled Travel Times**: Travel times are planning estimates derived from OSM edge lengths and documented assumed speeds by road class (`ASSUMED_SPEED_KMH` in `backend/app/config.py`), **not** live traffic or live flood-depth data.
-- **Human-in-the-Loop**: AI-extracted locations are never auto-geocoded or fabricated; operators must verify/pin locations on the map, and resource-allocation outputs are recommendations requiring human approval.
+## Declared Assumptions & Limitations
+- **Real Base Map, Synthetic Scenario:** Road geometry and classes come from OpenStreetMap (`© OpenStreetMap contributors`, ODbL); all incidents, teams, shelters, and flood disruptions are simulated for hackathon demonstration.
+- **Modelled Travel Times:** ETAs use OSM edge lengths and documented road-class speed assumptions (`backend/app/config.py`), not live traffic or flood-depth sensors.
+- **Human-in-the-Loop:** No autonomous real-world dispatch is performed; operators review AI-extracted fields, unverified locations, and solver recommendations.
