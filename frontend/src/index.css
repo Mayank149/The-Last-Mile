@@ -3997,13 +3997,34 @@ body,
 }
 
 .aomi-bubble {
-  border-radius: 10px;
-  padding: 10px 12px;
-  font-size: 12.5px;
-  line-height: 1.5;
+  border-radius: 12px;
+  padding: 12px 14px;
+  font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  font-size: 13.5px;
+  line-height: 1.62;
+  letter-spacing: 0.01em;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
+}
+
+.aomi-bubble-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.aomi-text-line--bullet {
+  padding-left: 10px;
+}
+
+.aomi-line-spacer {
+  height: 6px;
+}
+
+.aomi-inline-strong {
+  color: #7dd3fc;
+  font-weight: 600;
 }
 
 .aomi-bubble--user {
@@ -4084,9 +4105,145 @@ body,
 }
 
 .aomi-map-panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
   padding: 0;
   overflow: hidden;
-  min-height: 460px;
+  min-height: 480px;
+}
+
+.incident-manage-card--resolved {
+  border-color: rgba(16, 185, 129, 0.35);
+  background: rgba(16, 185, 129, 0.05);
+}
+
+/* Enlarged 3D Sector Scanner Modal */
+.radar-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: rgba(2, 6, 23, 0.82);
+  backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.radar-modal-card {
+  width: min(980px, 94vw);
+  max-height: 90vh;
+  background: linear-gradient(160deg, rgba(15, 23, 42, 0.98), rgba(9, 14, 28, 0.98));
+  border: 1px solid rgba(34, 211, 238, 0.35);
+  border-radius: 16px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65), 0 0 32px rgba(34, 211, 238, 0.14);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.radar-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--border-default);
+}
+
+.radar-modal-body {
+  display: grid;
+  grid-template-columns: 1fr 270px;
+  gap: 16px;
+  padding: 16px 18px;
+  align-items: stretch;
+}
+
+.radar-3d-frame--enlarged {
+  height: 430px !important;
+  min-height: 430px;
+}
+
+.radar-modal-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.radar-modal-legend,
+.radar-modal-inspector {
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid var(--border-default);
+  border-radius: 12px;
+  padding: 12px 14px;
+}
+
+.radar-modal-section-title {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #38bdf8;
+  margin-bottom: 10px;
+}
+
+.radar-legend-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.radar-legend-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--text-primary);
+}
+
+.radar-shape {
+  width: 11px;
+  height: 11px;
+  display: inline-block;
+  flex-shrink: 0;
+  border: 1px solid rgba(255, 255, 255, 0.75);
+}
+
+.radar-shape--circle {
+  border-radius: 999px;
+}
+
+.radar-shape--square {
+  border-radius: 2px;
+}
+
+.radar-shape--diamond {
+  transform: rotate(45deg) scale(0.85);
+}
+
+.radar-shape--triangle {
+  width: 0;
+  height: 0;
+  border: none;
+  border-left: 6px solid transparent;
+  border-right: 6px solid transparent;
+  border-bottom: 11px solid #ef4444;
+}
+
+.radar-inspector-card {
+  background: rgba(2, 6, 23, 0.55);
+  border: 1px solid rgba(56, 189, 248, 0.25);
+  border-radius: 8px;
+  padding: 10px;
+}
+
+@media (max-width: 820px) {
+  .radar-modal-body {
+    grid-template-columns: 1fr;
+  }
+  .radar-3d-frame--enlarged {
+    height: 300px !important;
+    min-height: 300px;
+  }
 }
 
 @media (max-width: 1100px) {

@@ -102,6 +102,16 @@ export default function OperationsWorkspace({
     });
   }, [incidents, urgencyFilter, incidentSearch]);
 
+  const activeIncidents = useMemo(
+    () => filteredIncidents.filter((i) => i.status !== "resolved"),
+    [filteredIncidents]
+  );
+
+  const resolvedIncidents = useMemo(
+    () => filteredIncidents.filter((i) => i.status === "resolved"),
+    [filteredIncidents]
+  );
+
   function handleViewRouteOnMap(route: RouteComparison) {
     onSelectActiveRoute(route);
     onNavigate("map");
@@ -505,9 +515,14 @@ export default function OperationsWorkspace({
               </div>
             </div>
 
-            {/* Incidents List */}
+            {/* Active Incidents List */}
             <div className="incidents-stack">
-              {filteredIncidents.map((inc) => (
+              {activeIncidents.length === 0 ? (
+                <div className="empty-state">
+                  No active incidents match this filter.
+                </div>
+              ) : (
+                activeIncidents.map((inc) => (
                 <div
                   key={inc.id}
                   className={`incident-manage-card incident-urgency-${inc.urgency}`}
@@ -520,9 +535,7 @@ export default function OperationsWorkspace({
                     </div>
 
                     <div className="incident-status-badges">
-                      {inc.status === "resolved" ? (
-                        <span className="badge badge-ok">Resolved</span>
-                      ) : inc.status === "assigned" ? (
+                      {inc.status === "assigned" ? (
                         <span className="badge badge-info">Assigned</span>
                       ) : null}
                       <span
@@ -588,7 +601,7 @@ export default function OperationsWorkspace({
                             Inspect ({inc.coordinates?.lat}, {inc.coordinates?.lon})
                           </span>
                         </button>
-                        {inc.status !== "resolved" && onResolveIncidents && (
+                        {onResolveIncidents && (
                           <button
                             className="btn btn-sm btn-ok"
                             disabled={busy}
@@ -601,8 +614,47 @@ export default function OperationsWorkspace({
                     )}
                   </div>
                 </div>
-              ))}
+                ))
+              )}
             </div>
+          </div>
+
+          {/* Separate Resolved Incidents Section */}
+          <div className="card">
+            <div className="card-header-row">
+              <div className="card-title-with-info">
+                <span className="section-title">
+                  Resolved Incidents (<span className="mono-tabular">{resolvedIncidents.length}</span>)
+                </span>
+              </div>
+              <span className="badge badge-ok">CLEARED</span>
+            </div>
+
+            {resolvedIncidents.length === 0 ? (
+              <div className="empty-state">No incidents have been resolved yet.</div>
+            ) : (
+              <div className="incidents-stack">
+                {resolvedIncidents.map((inc) => (
+                  <div key={inc.id} className="incident-manage-card incident-manage-card--resolved">
+                    <div className="incident-card-top">
+                      <div className="incident-id-lockup">
+                        <span className="incident-id-badge mono-tabular">{inc.id.toUpperCase()}</span>
+                        <span className="badge badge-ok">Resolved</span>
+                        <span className="badge badge-neutral mono-tabular">{inc.urgency}</span>
+                      </div>
+                      <span className="mono-tabular" style={{ fontSize: 11, color: "var(--text-muted)" }}>
+                        {inc.estimated_demand} person(s) assisted
+                      </span>
+                    </div>
+                    <div className="incident-location-line">
+                      <MapPin size={13} className="text-green flex-shrink-0" />
+                      <span>{inc.location_hint}</span>
+                    </div>
+                    <div className="incident-raw-quote">"{inc.original_message}"</div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Rescue Teams Deployment Status */}

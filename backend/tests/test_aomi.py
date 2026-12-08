@@ -37,3 +37,27 @@ def test_aomi_criticizes_suboptimal_team_assignment_and_suggests_better() -> Non
     forced = aomi_chat(AomiChatRequest(message="assign Delta to INC-102", force=True))
     assert forced["state_changed"] is True
     assert forced["map_route"] is not None
+
+
+def test_aomi_can_mark_shelter_unavailable_and_available() -> None:
+    reset_scenario()
+    res1 = aomi_chat(AomiChatRequest(message="close shelter 2"))
+    assert res1["state_changed"] is True
+    assert "UNAVAILABLE" in res1["reply"].upper()
+
+    res2 = aomi_chat(AomiChatRequest(message="open Ejipura shelter"))
+    assert res2["state_changed"] is True
+    assert "AVAILABLE" in res2["reply"].upper()
+
+
+def test_aomi_dispatch_asks_target_when_unset_and_declines_unsupported() -> None:
+    reset_scenario()
+    # Dispatching Alpha without target incident asks operator where to send it
+    ask_res = aomi_chat(AomiChatRequest(message="dispatch Alpha"))
+    assert ask_res["state_changed"] is False
+    assert "INC-" in ask_res["reply"].upper()
+
+    # Unsupported request is declined honestly without mutating state
+    unsup = aomi_chat(AomiChatRequest(message="order a pizza for the team"))
+    assert unsup["state_changed"] is False
+    assert any(w in unsup["reply"].lower() for w in ["cannot", "can't", "don't have", "do not have", "capability", "unable"])

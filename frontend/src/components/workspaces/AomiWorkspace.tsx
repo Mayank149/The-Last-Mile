@@ -1,6 +1,23 @@
-import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, Bot, CheckCircle2, MapPin, Navigation, Send, Sparkles } from "lucide-react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
+import {
+  AlertTriangle,
+  Bot,
+  Building2,
+  CheckCircle2,
+  Flame,
+  Layers,
+  MapPin,
+  Navigation,
+  Route,
+  Send,
+  Sparkles,
+  Square,
+  Users,
+  Waypoints,
+  X,
+} from "lucide-react";
 import { sendAomiMessage } from "../../api/client";
+import { formatDuration } from "../../utils/eta";
 import InfoButton from "../InfoButton";
 import MapView, { type AnimationRoute } from "../MapView";
 import type {
@@ -67,6 +84,29 @@ const QUICK_PROMPTS = [
   "Show coverage gaps and underserved zones",
 ];
 
+const LAYER_ITEMS = [
+  { key: "roads", label: "Roads", icon: Waypoints, activeColor: "#38bdf8" },
+  { key: "routes", label: "Routes", icon: Route, activeColor: "#c084fc" },
+  { key: "incidents", label: "Incidents", icon: Flame, activeColor: "#fb7185" },
+  { key: "teams", label: "Teams", icon: Users, activeColor: "#22d3ee" },
+  { key: "shelters", label: "Shelters", icon: Building2, activeColor: "#34d399" },
+  { key: "zones", label: "Zones", icon: Square, activeColor: "#fbbf24" },
+] as const;
+
+function renderFormattedLine(line: string): React.ReactNode {
+  const parts = line.split(/(\*\*.*?\*\*)/g);
+  return parts.map((part, i) => {
+    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+      return (
+        <strong key={i} className="aomi-inline-strong">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    return <span key={i}>{part}</span>;
+  });
+}
+
 export default function AomiWorkspace({
   bbox,
   roads,
@@ -81,9 +121,11 @@ export default function AomiWorkspace({
   simulationPreviewRoutes,
   selectedRoad,
   onSelectRoad,
+  onDisruptRoad,
   onToggleShelterAvailability,
   onStateChangedByAomi,
   layers,
+  onToggleLayer,
   onTeamArrived,
 }: AomiWorkspaceProps) {
   const [turns, setTurns] = useState<AomiTurn[]>([
@@ -220,11 +262,21 @@ export default function AomiWorkspace({
                   <strong>{turn.role === "user" ? "Coordinator" : "AOMI"}</strong>
                 </div>
                 <div className="aomi-bubble-text">
-                  {turn.content.split("\n").map((line, idx) => (
-                    <div key={idx} style={{ minHeight: line ? undefined : 6 }}>
-                      {line.replace(/\*\*(.*?)\*\*/g, "$1")}
-                    </div>
-                  ))}
+                  {turn.content.split("\n").map((line, idx) => {
+                    const trimmed = line.trim();
+                    if (!trimmed) {
+                      return <div key={idx} className="aomi-line-spacer" />;
+                    }
+                    const isBullet = /^[-•*]\s+/.test(trimmed) || /^\d+\.\s+/.test(trimmed);
+                    return (
+                      <div
+                        key={idx}
+                        className={`aomi-text-line ${isBullet ? "aomi-text-line--bullet" : ""}`}
+                      >
+                        {renderFormattedLine(line)}
+                      </div>
+                    );
+                  })}
                 </div>
 
                 {turn.mapFocus && (
@@ -305,31 +357,153 @@ export default function AomiWorkspace({
           </form>
         </div>
 
-        {/* Right: Dedicated Map View with AOMI Markers & Routes */}
+        {/* Right: Dedicated Map View with Command Cockpit Controls & AOMI Markers */}
         <div className="cmd-card aomi-map-panel">
-          <MapView
-            bbox={bbox}
-            roads={roads}
-            incidents={incidents}
-            teams={teams}
-            shelters={shelters}
-            zones={zones}
-            zoneGaps={zoneGaps}
-            allocationAssignments={allocationAssignments}
-            assignmentDispatchStates={assignmentDispatchStates}
-            activeRoute={null}
-            selectedRoadId={selectedRoad?.id ?? null}
-            onSelectRoad={(edge) => onSelectRoad(edge)}
-            pickingLocation={false}
-            onPickLocation={(_c: Coordinates) => {}}
-            layers={layers}
-            animationRoutes={animationRoutes}
-            simulationPreviewRoutes={simulationPreviewRoutes}
-            onTeamArrived={onTeamArrived}
-            onToggleShelterAvailability={onToggleShelterAvailability}
-            aomiFocusPin={focusPin}
-            aomiRoute={aomiRoute}
-          />
+          {/* Layer Toolbar & Active Pin/Route Controls (matches Command Cockpit) */}
+          <div className="cockpit-map-toolbar">
+            <div className="cockpit-layer-group" role="toolbar" aria-label="Map layers">
+              <span className="cockpit-layer-prefix">
+                <Layers size={12} className="text-cyan" />
+                <span>Layers</span>
+              </span>
+              {LAYER_ITEMS.map(({ key, label, icon: Icon, activeColor }) => {
+                const isActive = layers[key];
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    className={`cockpit-layer-chip ${isActive ? "active" : ""}`}
+                    style={{ "--layer-color": activeColor } as CSSProperties}
+                    onClick={() => onToggleLayer(key)}
+                    aria-pressed={isActive}
+                  >
+                    <Icon size={11} />
+                    <span>{label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+              {focusPin && (
+                <div className="cockpit-route-pill">
+                  <span>
+                    <MapPin size={11} style={{ display: "inline", marginRight: 4, verticalAlign: "-1px" }} />
+                    <strong>{focusPin.label}</strong>
+                  </span>
+                  <button
+                    type="button"
+                    className="pill-clear-btn"
+                    onClick={() => setFocusPin(null)}
+                    title="Remove AOMI map pin"
+                  >
+                    <X size={12} />
+                  </button>
+                </div>
+              )}
+              {aomiRoute && (
+                <div className="cockpit-route-pill">
+                  <span>
+                    <Navigation size={11} style={{ display: "inline", marginRight: 4, verticalAlign: "-1px" }} />
+                    <strong>{aomiRoute.label}</strong>
+                  </span>
+                  <button
+                    type="button"
+                    className="pill-clear-btn"
+                    onClick={() => setAomiRoute(null)}
+                    title="Clear AOMI route"
+                  >
+                    <X size={12} />
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Floating Road Disruption Card when a road is clicked (matches Command Cockpit) */}
+          {selectedRoad && (
+            <div className="cockpit-road-popover">
+              <div className="floating-card-header">
+                <div>
+                  <h4 className="floating-road-name">{selectedRoad.name || "Unnamed Segment"}</h4>
+                  <span className="floating-road-type">{selectedRoad.road_type}</span>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-xs btn-ghost"
+                  onClick={() => onSelectRoad(null)}
+                  title="Close"
+                >
+                  <X size={13} />
+                </button>
+              </div>
+              <div className="floating-road-meta mono-tabular">
+                {selectedRoad.length_m}m ·{" "}
+                <strong>
+                  {selectedRoad.status === "blocked"
+                    ? "BLOCKED"
+                    : formatDuration(selectedRoad.effective_travel_time_sec)}
+                </strong>{" "}
+                ({selectedRoad.status})
+              </div>
+              <div className="floating-road-actions">
+                <button
+                  type="button"
+                  className={`btn btn-xs ${
+                    selectedRoad.status === "open" ? "btn-ok active" : "btn-secondary"
+                  }`}
+                  onClick={() => onDisruptRoad("open")}
+                >
+                  Open
+                </button>
+                <button
+                  type="button"
+                  className={`btn btn-xs ${
+                    selectedRoad.status === "degraded" ? "btn-warn active" : "btn-secondary"
+                  }`}
+                  onClick={() => onDisruptRoad("degraded")}
+                >
+                  Degrade (3x)
+                </button>
+                <button
+                  type="button"
+                  className={`btn btn-xs ${
+                    selectedRoad.status === "blocked" ? "btn-critical active" : "btn-secondary"
+                  }`}
+                  onClick={() => onDisruptRoad("blocked")}
+                >
+                  Block
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div className="cockpit-map-canvas">
+            <MapView
+              bbox={bbox}
+              roads={roads}
+              incidents={incidents}
+              teams={teams}
+              shelters={shelters}
+              zones={zones}
+              zoneGaps={zoneGaps}
+              allocationAssignments={allocationAssignments}
+              assignmentDispatchStates={assignmentDispatchStates}
+              activeRoute={null}
+              selectedRoadId={selectedRoad?.id ?? null}
+              onSelectRoad={(edge) => onSelectRoad(edge)}
+              pickingLocation={false}
+              onPickLocation={(_c: Coordinates) => {}}
+              layers={layers}
+              animationRoutes={animationRoutes}
+              simulationPreviewRoutes={simulationPreviewRoutes}
+              onTeamArrived={onTeamArrived}
+              onToggleShelterAvailability={onToggleShelterAvailability}
+              aomiFocusPin={focusPin}
+              aomiRoute={aomiRoute}
+              onClearAomiPin={() => setFocusPin(null)}
+            />
+          </div>
         </div>
       </div>
     </div>

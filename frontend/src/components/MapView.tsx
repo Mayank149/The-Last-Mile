@@ -157,6 +157,7 @@ interface MapViewProps {
   onToggleShelterAvailability?: (shelterId: string) => void;
   aomiFocusPin?: { lat: number; lon: number; label: string } | null;
   aomiRoute?: { pathCoords: [number, number][]; label: string } | null;
+  onClearAomiPin?: () => void;
 }
 
 const URGENCY_COLORS: Record<string, string> = {
@@ -173,34 +174,34 @@ function getTeamVehicleSpec(teamName: string, capabilities: string[] = []): {
 } {
   const lowerName = teamName.toLowerCase();
   if (capabilities.includes("boat_rescue") || lowerName.includes("boat") || lowerName.includes("swift-water")) {
-    // Rescue Raft / Boat SVG
+    // Detailed Inflatable Rescue Raft / Swift-Water Boat SVG
     return {
       vehicleLabel: "Rescue Raft",
       color: "#0284c7",
-      svg: `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 16c2 2 4 2 6 0s4-2 6 0 4 2 6 0"/><path d="M4 13l2-6h12l2 6"/><path d="M9 7V4m6 3V4"/><line x1="7" y1="10" x2="17" y2="10"/></svg>`,
+      svg: `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="white" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 14c1.5-3.5 4.5-6 9-6s7.5 2.5 9 6c-1.5 2-4.5 3-9 3s-7.5-1-9-3z" fill="rgba(255,255,255,0.22)"/><path d="M7 13.5h10M9 10.5l-3-3M15 10.5l3-3"/><path d="M2 19c2 1.2 4 1.2 6 0s4-1.2 6 0 4 1.2 6 0"/></svg>`,
     };
   }
   if (capabilities.includes("medical_aid") && !capabilities.includes("evacuation")) {
-    // Ambulance SVG (with medical cross)
+    // Detailed Ambulance SVG with lightbar, cab, wheels & medical cross
     return {
       vehicleLabel: "Ambulance",
       color: "#e11d48",
-      svg: `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="14" height="10" rx="2"/><path d="M16 9h4l2 3v4h-6V9z"/><circle cx="6.5" cy="17.5" r="1.5"/><circle cx="18.5" cy="17.5" r="1.5"/><path d="M9 9v4M7 11h4"/></svg>`,
+      svg: `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="white" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4h3v1.5H9z" fill="white"/><rect x="2" y="6" width="13" height="10" rx="1.5" fill="rgba(255,255,255,0.16)"/><path d="M15 9h4.2l2.3 3.2V16H15V9z" fill="rgba(255,255,255,0.22)"/><circle cx="6.5" cy="17.5" r="1.8" fill="#0f172a"/><circle cx="18" cy="17.5" r="1.8" fill="#0f172a"/><path d="M8.5 8.5v5M6 11h5" stroke-width="2.2"/></svg>`,
     };
   }
   if (capabilities.includes("food_water") || capabilities.includes("shelter") || lowerName.includes("relief")) {
-    // Firetruck / Relief Rescue Truck SVG
+    // Detailed Firetruck / Heavy Rescue Truck SVG with ladder & lightbar
     return {
-      vehicleLabel: "Rescue Truck",
+      vehicleLabel: "Fire / Rescue Truck",
       color: "#ea580c",
-      svg: `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 15h14V7H2v8z"/><path d="M16 10h4l2 3v2h-6v-5z"/><line x1="4" y1="4" x2="14" y2="4"/><circle cx="6" cy="17" r="1.7"/><circle cx="18" cy="17" r="1.7"/></svg>`,
+      svg: `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="white" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 5h12M4 5V3.5M8 5V3.5M12 5V3.5"/><rect x="2" y="7" width="13" height="9" rx="1" fill="rgba(255,255,255,0.18)"/><path d="M15 8.5h4.5L22 12v4h-7V8.5z" fill="rgba(255,255,255,0.24)"/><path d="M5 10.5h7M5 13h4"/><circle cx="6" cy="17.5" r="1.8" fill="#0f172a"/><circle cx="18.5" cy="17.5" r="1.8" fill="#0f172a"/></svg>`,
     };
   }
-  // Rapid Assessment / Recon Vehicle
+  // Detailed 4x4 Recon SUV SVG with roof rack & lightbar
   return {
-    vehicleLabel: "Recon Unit",
+    vehicleLabel: "Recon 4x4",
     color: "#3b82f6",
-    svg: `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 11l2-5h10l2 5"/><rect x="3" y="11" width="18" height="6" rx="2"/><circle cx="7" cy="17" r="1.5"/><circle cx="17" cy="17" r="1.5"/></svg>`,
+    svg: `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="white" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 6h9"/><path d="M4.5 11.5L7 7h8.5l2.5 4.5" fill="rgba(255,255,255,0.18)"/><rect x="2.5" y="11.5" width="19" height="5" rx="1.5" fill="rgba(255,255,255,0.22)"/><circle cx="7" cy="17.5" r="1.8" fill="#0f172a"/><circle cx="17" cy="17.5" r="1.8" fill="#0f172a"/></svg>`,
   };
 }
 
@@ -226,6 +227,7 @@ export default function MapView({
   onToggleShelterAvailability,
   aomiFocusPin = null,
   aomiRoute = null,
+  onClearAomiPin,
 }: MapViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -240,6 +242,9 @@ export default function MapView({
   onTeamArrivedRef.current = onTeamArrived;
   const onToggleShelterRef = useRef(onToggleShelterAvailability);
   onToggleShelterRef.current = onToggleShelterAvailability;
+  const onClearAomiPinRef = useRef(onClearAomiPin);
+  onClearAomiPinRef.current = onClearAomiPin;
+  const lastFlownAomiPinRef = useRef<string | null>(null);
   const layerGroupsRef = useRef<{
     zones: L.LayerGroup;
     roads: L.LayerGroup;
@@ -521,12 +526,36 @@ export default function MapView({
           <div class="tp-header"><strong>AOMI Marked Location</strong><span class="tp-badge tp-badge-info">PINNED</span></div>
           <div class="tp-row"><span>Place</span><strong>${aomiFocusPin.label}</strong></div>
           <div class="tp-row"><span>Coords</span><span>${aomiFocusPin.lat}, ${aomiFocusPin.lon}</span></div>
+          <div style="margin-top:8px;">
+            <button type="button" class="tp-btn tp-btn--danger" data-clear-aomi-pin="1" style="width:100%;">Remove Pin</button>
+          </div>
         </div>`
       );
-      mapRef.current?.flyTo([aomiFocusPin.lat, aomiFocusPin.lon], 16, { duration: 0.6 });
+      focusMarker.on("popupopen", (ev) => {
+        const el = ev.popup.getElement();
+        const btn = el?.querySelector("[data-clear-aomi-pin]");
+        if (btn) {
+          btn.addEventListener("click", () => {
+            onClearAomiPinRef.current?.();
+            focusMarker.closePopup();
+          });
+        }
+      });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeRoute, allocationAssignments, simulationPreviewRoutes, aomiFocusPin, aomiRoute, layers.routes]);
+
+  useEffect(() => {
+    if (!aomiFocusPin) {
+      lastFlownAomiPinRef.current = null;
+      return;
+    }
+    const key = `${aomiFocusPin.lat.toFixed(5)}:${aomiFocusPin.lon.toFixed(5)}:${aomiFocusPin.label}`;
+    if (lastFlownAomiPinRef.current !== key) {
+      lastFlownAomiPinRef.current = key;
+      mapRef.current?.flyTo([aomiFocusPin.lat, aomiFocusPin.lon], 16, { duration: 0.6 });
+    }
+  }, [aomiFocusPin]);
 
   // Keep allocated route polyline popups synced with live ETA / arrival without recreating layers
   useEffect(() => {

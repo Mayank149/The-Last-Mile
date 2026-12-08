@@ -1,8 +1,10 @@
 """AOMI — Advanced Operational Management Intelligence.
 
-Self-contained conversational operations assistant module.
-Reads live scenario state, answers operational queries, marks locations/routes on the map,
-executes road/team/shelter commands, and critically evaluates suboptimal or risky decisions.
+Self-contained agentic conversational operations assistant module.
+Uses Gemini function-calling with live scenario tools (with deterministic local fallback
+when Gemini is unavailable) to answer operational queries, mark locations/routes on the map,
+execute road/team/shelter/dispatch/resolution commands, ask for missing targets, decline
+unsupported requests honestly, and critique suboptimal or risky decisions.
 """
 
 from __future__ import annotations
@@ -10,6 +12,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -23,7 +26,7 @@ from app.models.domain import (
     VerificationStatus,
 )
 from app.modules.coverage import compute_zone_gaps
-from app.modules.dispatch import activate_dispatch
+from app.modules.dispatch import activate_dispatch, resolve_incidents_and_dispatch
 from app.modules.incidents import KORAMANGALA_LANDMARKS
 from app.modules.simulation import apply_road_disruptions, shortest_path_between
 from app.state import ScenarioState
@@ -42,31 +45,19 @@ class AomiChatRequest(BaseModel):
     force: bool = False  # True when operator explicitly overrides AOMI's critique
 
 
-class _AomiGeminiPlan(BaseModel):
-    intent: Literal[
-        "status_overview",
-        "list_roads",
-        "list_incidents",
-        "list_teams",
-        "list_shelters",
-        "coverage_gaps",
-        "find_route",
-        "mark_location",
-        "disrupt_road",
-        "assign_team",
-        "toggle_shelter",
-        "general_advice",
-    ]
-    target_road_name: str = ""
-    road_action: Literal["blocked", "degraded", "open", ""] = ""
-    target_team_id: str = ""
-    target_incident_id: str = ""
-    target_shelter_id: str = ""
-    shelter_action: Literal["available", "unavailable", ""] = ""
-    origin_query: str = ""
-    destination_query: str = ""
-    location_query: str = ""
-    reply_preamble: str = ""
+@dataclass
+class _TurnSideEffects:
+    intent: str = "agentic"
+    state_changed: bool = False
+    critique: dict[str, Any] | None = None
+    suggested_alternative: dict[str, Any] | None = None
+    map_focus: dict[str, Any] | None = None
+    map_route: dict[str, Any] | None = None
+
+
+# ---------------------------------------------------------------------------
+# Entity resolution helpers
+# ---------------------------------------------------------------------------
 
 
 def _resolve_place_coords(
@@ -90,11 +81,10 @@ def _resolve_place_coords(
             return team.coordinates, team.name
 
     # 3. Shelter ID or name
-    for sh in state.shelters.values():
-        if sh.id.lower() in q or any(
-            w in q for w in sh.name.lower().replace("(simulated)", "").split() if len(w) > 3
-        ):
-            return sh.coordinates, sh.name.replace(" (Simulated)", "")
+    sid = _match_shelter_id(q, state)
+    if sid and sid in state.shelters:
+        sh = state.shelters[sid]
+        return sh.coordinates, sh.name.replace(" (Simulated)", "")
 
     # 4. Known Koramangala & Ejipura landmarks
     for aliases, canonical, lat, lon in KORAMANGALA_LANDMARKS:
@@ -102,6 +92,49 @@ def _resolve_place_coords(
             return Coordinates(lat=lat, lon=lon), canonical
 
     return None, ""
+
+
+def _match_shelter_id(text: str, state: ScenarioState) -> str:
+    """Match a shelter ID or neighborhood/name keyword from natural language."""
+    lower = text.lower().strip()
+    if not lower:
+        return ""
+    for s in state.shelters.values():
+        sid_num = s.id.split("-")[-1]
+        if s.id.lower() in lower or f"shelter {sid_num}" in lower or f"shelter-{sid_num}" in lower:
+            return s.id
+        clean_name = (
+            s.name.lower()
+            .replace("(simulated)", "")
+            .replace("relief camp", "")
+            .replace("shelter", "")
+            .strip()
+        )
+        tokens = [w for w in re.split(r"[\s/]+", clean_name) if len(w) > 2]
+        if any(tok in lower for tok in tokens):
+            return s.id
+    return ""
+
+
+def _match_team_id(text: str, state: ScenarioState) -> str:
+    lower = text.lower().strip()
+    if not lower:
+        return ""
+    for t in state.teams.values():
+        short = t.name.split(" ")[0].lower()
+        if t.id.lower() in lower or short in lower or t.name.lower() in lower:
+            return t.id
+    return ""
+
+
+def _match_incident_id(text: str, state: ScenarioState) -> str:
+    lower = text.lower().strip()
+    if not lower:
+        return ""
+    for inc in state.incidents.values():
+        if inc.id.lower() in lower:
+            return inc.id
+    return ""
 
 
 def _find_matching_edges(road_query: str, state: ScenarioState) -> list[str]:
@@ -115,7 +148,24 @@ def _find_matching_edges(road_query: str, state: ScenarioState) -> list[str]:
         for e in state.network.edges.values()
         if e.name and q in e.name.lower()
     ]
-    return matches[:12]  # Cap to avoid blocking an entire arterial network accidentally
+    return matches[:12]
+
+
+def _find_best_team_for_incident(inc: Any, state: ScenarioState) -> Any | None:
+    assert state.network is not None
+    if inc.coordinates is None:
+        return None
+    active_dg = state.network.active_digraph()
+    best_team = None
+    best_time = float("inf")
+    for t in state.teams.values():
+        if t.availability != "available" or inc.required_capability not in t.capabilities:
+            continue
+        res = shortest_path_between(active_dg, state.network, t.coordinates, inc.coordinates)
+        if res and res[0] < best_time:
+            best_time = res[0]
+            best_team = t
+    return best_team
 
 
 def _build_context_snapshot(state: ScenarioState) -> dict[str, Any]:
@@ -141,6 +191,7 @@ def _build_context_snapshot(state: ScenarioState) -> dict[str, Any]:
                 "status": i.status.value,
                 "verification": i.verification.value,
                 "location": i.location_hint,
+                "assigned_team_ids": i.assigned_team_ids,
             }
             for i in state.incidents.values()
         ],
@@ -151,7 +202,7 @@ def _build_context_snapshot(state: ScenarioState) -> dict[str, Any]:
                 "availability": t.availability,
                 "capacity": t.capacity,
                 "capabilities": t.capabilities,
-                "assigned": t.assigned_incident_ids,
+                "assigned_incident_ids": t.assigned_incident_ids,
             }
             for t in state.teams.values()
         ],
@@ -167,450 +218,899 @@ def _build_context_snapshot(state: ScenarioState) -> dict[str, Any]:
     }
 
 
-def _parse_plan_with_gemini(
-    message: str, state: ScenarioState
-) -> _AomiGeminiPlan | None:
-    """Use Gemini to classify operational intent & extract targets."""
+# ---------------------------------------------------------------------------
+# Agentic Tool Implementations (shared by Gemini function calling & fallback)
+# ---------------------------------------------------------------------------
+
+
+def _tool_get_operational_overview(state: ScenarioState, fx: _TurnSideEffects) -> dict[str, Any]:
+    fx.intent = "status_overview"
+    return _build_context_snapshot(state)
+
+
+def _tool_list_roads(
+    state: ScenarioState, fx: _TurnSideEffects, status_filter: str = "all"
+) -> dict[str, Any]:
+    assert state.network is not None
+    fx.intent = "list_roads"
+    blocked = sorted({e.name for e in state.network.edges.values() if e.status == RoadStatus.BLOCKED})
+    degraded = sorted({e.name for e in state.network.edges.values() if e.status == RoadStatus.DEGRADED})
+    return {
+        "total_edges": len(state.network.edges),
+        "blocked_roads": blocked if status_filter in ("all", "blocked") else [],
+        "degraded_roads": degraded if status_filter in ("all", "degraded") else [],
+    }
+
+
+def _tool_list_incidents(
+    state: ScenarioState, fx: _TurnSideEffects, status_filter: str = "all"
+) -> dict[str, Any]:
+    fx.intent = "list_incidents"
+    items = []
+    for inc in sorted(state.incidents.values(), key=lambda x: x.priority_score, reverse=True):
+        if status_filter == "active" and inc.status == IncidentStatus.RESOLVED:
+            continue
+        if status_filter == "resolved" and inc.status != IncidentStatus.RESOLVED:
+            continue
+        items.append(
+            {
+                "id": inc.id,
+                "urgency": inc.urgency.value,
+                "priority_score": inc.priority_score,
+                "need_type": inc.need_type.value,
+                "required_capability": inc.required_capability,
+                "status": inc.status.value,
+                "verification": inc.verification.value,
+                "location_hint": inc.location_hint,
+                "assigned_team_ids": inc.assigned_team_ids,
+            }
+        )
+    return {"count": len(items), "incidents": items}
+
+
+def _tool_list_teams(state: ScenarioState, fx: _TurnSideEffects) -> dict[str, Any]:
+    fx.intent = "list_teams"
+    return {
+        "teams": [
+            {
+                "id": t.id,
+                "name": t.name,
+                "availability": t.availability,
+                "capacity": t.capacity,
+                "capabilities": t.capabilities,
+                "assigned_incident_ids": t.assigned_incident_ids,
+            }
+            for t in state.teams.values()
+        ]
+    }
+
+
+def _tool_list_shelters(state: ScenarioState, fx: _TurnSideEffects) -> dict[str, Any]:
+    fx.intent = "list_shelters"
+    return {
+        "shelters": [
+            {
+                "id": s.id,
+                "name": s.name.replace(" (Simulated)", ""),
+                "occupancy": s.simulated_occupancy,
+                "capacity": s.capacity,
+                "availability": s.availability,
+            }
+            for s in state.shelters.values()
+        ]
+    }
+
+
+def _tool_analyze_coverage_gaps(state: ScenarioState, fx: _TurnSideEffects) -> dict[str, Any]:
+    assert state.network is not None
+    fx.intent = "coverage_gaps"
+    gaps = compute_zone_gaps(
+        network=state.network,
+        zones=state.zones,
+        teams=list(state.teams.values()),
+        incidents=list(state.incidents.values()),
+    )
+    return {"zones": gaps["zones"][:4], "note": gaps["note"]}
+
+
+def _tool_mark_location_on_map(
+    state: ScenarioState, fx: _TurnSideEffects, query: str
+) -> dict[str, Any]:
+    fx.intent = "mark_location"
+    coords, label = _resolve_place_coords(query, state)
+    if coords is None:
+        return {
+            "ok": False,
+            "error": f"Could not resolve '{query}' to a known landmark, incident, team, or shelter in Koramangala & Ejipura.",
+        }
+    fx.map_focus = {"lat": coords.lat, "lon": coords.lon, "label": label}
+    return {"ok": True, "label": label, "lat": coords.lat, "lon": coords.lon}
+
+
+def _tool_find_optimal_route(
+    state: ScenarioState, fx: _TurnSideEffects, origin: str, destination: str
+) -> dict[str, Any]:
+    assert state.network is not None
+    fx.intent = "find_route"
+    orig_coords, orig_label = _resolve_place_coords(origin, state)
+    dest_coords, dest_label = _resolve_place_coords(destination, state)
+    if not orig_coords or not dest_coords:
+        return {
+            "ok": False,
+            "error": "Could not resolve both origin and destination to known locations in Koramangala & Ejipura.",
+        }
+    active_dg = state.network.active_digraph()
+    res = shortest_path_between(active_dg, state.network, orig_coords, dest_coords)
+    if res is None:
+        return {
+            "ok": False,
+            "error": f"No open road path currently exists between {orig_label} and {dest_label} due to road closures.",
+        }
+    t_sec, dist_m, path_coords, _ = res
+    fx.map_route = {
+        "origin_label": orig_label,
+        "destination_label": dest_label,
+        "travel_time_sec": t_sec,
+        "distance_m": dist_m,
+        "path_coords": path_coords,
+    }
+    return {
+        "ok": True,
+        "origin": orig_label,
+        "destination": dest_label,
+        "travel_time_sec": round(t_sec),
+        "travel_time_min": max(1, round(t_sec / 60)),
+        "distance_m": round(dist_m),
+    }
+
+
+def _tool_update_road_status(
+    state: ScenarioState,
+    fx: _TurnSideEffects,
+    road_name: str,
+    status: str,
+    force: bool = False,
+) -> dict[str, Any]:
+    assert state.network is not None
+    fx.intent = "disrupt_road"
+    edge_ids = _find_matching_edges(road_name, state)
+    if not edge_ids:
+        return {
+            "ok": False,
+            "error": f"No OSM road segments matched '{road_name}' in Koramangala & Ejipura.",
+        }
+    try:
+        target_status = RoadStatus(status.lower())
+    except ValueError:
+        return {"ok": False, "error": f"Invalid road status '{status}'. Use open, degraded, or blocked."}
+
+    sample_edge = state.network.edges[edge_ids[0]]
+    if (
+        target_status == RoadStatus.BLOCKED
+        and not force
+        and sample_edge.road_type in ("primary", "secondary", "trunk")
+    ):
+        fx.critique = {
+            "severity": "warning",
+            "title": f"Operational Risk: Blocking Major Arterial ({sample_edge.name})",
+            "reason": (
+                f"'{sample_edge.name}' is a {sample_edge.road_type} corridor ({len(edge_ids)} segments). "
+                "Blocking it may isolate nearby blocks or significantly increase rescue travel times."
+            ),
+            "recommendation": "Consider marking it Degraded (3x slowdown) instead if partial floodwater is passable, or confirm to force full closure.",
+        }
+        fx.suggested_alternative = {
+            "label": f"Degrade {sample_edge.name} (3×) Instead",
+            "message": f"degrade {sample_edge.name}",
+        }
+        return {
+            "ok": False,
+            "blocked_by_critique": True,
+            "critique": fx.critique,
+            "road_name": sample_edge.name,
+        }
+
+    updated = apply_road_disruptions(
+        network=state.network,
+        edge_ids=edge_ids,
+        status=target_status,
+        apply_reverse=True,
+    )
+    fx.state_changed = True
+    return {
+        "ok": True,
+        "road_name": sample_edge.name,
+        "updated_segments": len(updated),
+        "new_status": target_status.value.upper(),
+    }
+
+
+def _tool_set_shelter_availability(
+    state: ScenarioState,
+    fx: _TurnSideEffects,
+    shelter_query: str,
+    availability: str,
+) -> dict[str, Any]:
+    fx.intent = "toggle_shelter"
+    sid = _match_shelter_id(shelter_query, state)
+    sh = state.shelters.get(sid)
+    if not sh:
+        available_list = [
+            {"id": s.id, "name": s.name.replace(" (Simulated)", ""), "availability": s.availability}
+            for s in state.shelters.values()
+        ]
+        return {
+            "ok": False,
+            "needs_clarification": True,
+            "error": f"Could not identify shelter from '{shelter_query}'.",
+            "shelters": available_list,
+        }
+    norm_avail = availability.lower().strip()
+    if norm_avail not in ("available", "unavailable"):
+        norm_avail = "unavailable" if sh.availability == "available" else "available"
+    sh.availability = norm_avail  # type: ignore[assignment]
+    fx.state_changed = True
+    return {
+        "ok": True,
+        "shelter_id": sh.id,
+        "shelter_name": sh.name.replace(" (Simulated)", ""),
+        "availability": sh.availability.upper(),
+    }
+
+
+def _tool_dispatch_team(
+    state: ScenarioState,
+    fx: _TurnSideEffects,
+    team_query: str,
+    target_incident_query: str = "",
+    force: bool = False,
+) -> dict[str, Any]:
+    assert state.network is not None
+    fx.intent = "assign_team"
+    tid = _match_team_id(team_query, state)
+    team = state.teams.get(tid)
+    if not team:
+        return {
+            "ok": False,
+            "needs_clarification": True,
+            "error": f"Could not identify rescue team from '{team_query}'.",
+            "teams": [{"id": t.id, "name": t.name, "availability": t.availability} for t in state.teams.values()],
+        }
+
+    inc_id = _match_incident_id(target_incident_query, state) if target_incident_query else ""
+    if not inc_id:
+        # Check if the team already has a target incident assigned!
+        existing_open = [
+            iid
+            for iid in team.assigned_incident_ids
+            if iid in state.incidents and state.incidents[iid].status != IncidentStatus.RESOLVED
+        ]
+        if existing_open:
+            inc_id = existing_open[0]
+        else:
+            open_verified = [
+                {
+                    "id": i.id.upper(),
+                    "urgency": i.urgency.value,
+                    "location": i.location_hint,
+                    "required_capability": i.required_capability,
+                }
+                for i in sorted(state.incidents.values(), key=lambda x: x.priority_score, reverse=True)
+                if i.status != IncidentStatus.RESOLVED and i.verification == VerificationStatus.VERIFIED
+            ]
+            return {
+                "ok": False,
+                "needs_clarification": True,
+                "team_name": team.name,
+                "message": f"{team.name} does not have a target incident set yet. Ask the operator which incident to dispatch {team.name} to.",
+                "verified_open_incidents": open_verified,
+            }
+
+    inc = state.incidents.get(inc_id)
+    if not inc:
+        return {"ok": False, "error": f"Incident '{inc_id}' not found."}
+
+    if inc.coordinates is None or inc.verification != VerificationStatus.VERIFIED:
+        fx.critique = {
+            "severity": "critical",
+            "title": f"Blocked: {inc.id.upper()} Location Unverified",
+            "reason": f"{inc.id.upper()} has unverified coordinates. Dispatching without operator verification violates safety rules.",
+            "recommendation": "Pin and verify the incident location on the map first.",
+        }
+        return {"ok": False, "blocked_by_critique": True, "critique": fx.critique}
+
+    if team.availability != "available" and inc.id not in team.assigned_incident_ids and not force:
+        better = _find_best_team_for_incident(inc, state)
+        fx.critique = {
+            "severity": "warning",
+            "title": f"{team.name} is Currently {team.availability.upper()}",
+            "reason": f"{team.name} is currently {team.availability} and unavailable for immediate dispatch.",
+            "recommendation": (
+                f"Assign {better.name} instead (available & supports {inc.required_capability})."
+                if better
+                else "Wait until the team becomes available or override."
+            ),
+        }
+        if better:
+            fx.suggested_alternative = {
+                "label": f"Assign {better.name.split(' ')[0]} Instead",
+                "message": f"assign {better.id} to {inc.id}",
+            }
+        return {"ok": False, "blocked_by_critique": True, "critique": fx.critique}
+
+    if inc.required_capability not in team.capabilities and not force:
+        better = _find_best_team_for_incident(inc, state)
+        fx.critique = {
+            "severity": "warning",
+            "title": f"Capability Mismatch for {inc.id.upper()}",
+            "reason": (
+                f"{inc.id.upper()} is a {inc.urgency.value.upper()} incident requiring {inc.required_capability}, "
+                f"but {team.name} only has {', '.join(team.capabilities)}."
+            ),
+            "recommendation": (
+                f"Dispatch {better.name} instead — it is available and equipped for {inc.required_capability}."
+                if better
+                else "No primary-capability unit is free; you may force this alternate assignment if urgent."
+            ),
+        }
+        if better:
+            fx.suggested_alternative = {
+                "label": f"Assign {better.name.split(' ')[0]} Instead",
+                "message": f"assign {better.id} to {inc.id}",
+            }
+        return {"ok": False, "blocked_by_critique": True, "critique": fx.critique}
+
+    active_dg = state.network.active_digraph()
+    res = shortest_path_between(active_dg, state.network, team.coordinates, inc.coordinates)
+    if res is None:
+        return {
+            "ok": False,
+            "error": f"{inc.id.upper()} is currently unreachable from {team.name} due to blocked roads.",
+        }
+
+    activate_dispatch(
+        teams=state.teams,
+        incidents=state.incidents,
+        assignments=[DispatchAssignmentRef(team_id=team.id, incident_id=inc.id)],
+    )
+    t_sec, dist_m, path_coords, _ = res
+    fx.state_changed = True
+    fx.map_route = {
+        "origin_label": team.name,
+        "destination_label": f"{inc.id.upper()} ({inc.location_hint})",
+        "travel_time_sec": t_sec,
+        "distance_m": dist_m,
+        "path_coords": path_coords,
+    }
+    return {
+        "ok": True,
+        "team_name": team.name,
+        "incident_id": inc.id.upper(),
+        "location": inc.location_hint,
+        "eta_sec": round(t_sec),
+        "distance_m": round(dist_m),
+    }
+
+
+def _tool_resolve_incident(
+    state: ScenarioState, fx: _TurnSideEffects, incident_query: str
+) -> dict[str, Any]:
+    assert state.network is not None
+    fx.intent = "resolve_incident"
+    inc_id = _match_incident_id(incident_query, state)
+    if not inc_id or inc_id not in state.incidents:
+        return {"ok": False, "error": f"Could not find incident '{incident_query}'."}
+    result = resolve_incidents_and_dispatch(
+        network=state.network,
+        teams=state.teams,
+        incidents=state.incidents,
+        incident_ids=[inc_id],
+    )
+    fx.state_changed = True
+    return {
+        "ok": True,
+        "resolved_ids": result.get("resolved_incident_ids", [inc_id]),
+        "team_updates": result.get("reassigned_teams", []),
+    }
+
+
+def _tool_set_team_availability(
+    state: ScenarioState, fx: _TurnSideEffects, team_query: str, availability: str
+) -> dict[str, Any]:
+    fx.intent = "toggle_team"
+    tid = _match_team_id(team_query, state)
+    team = state.teams.get(tid)
+    if not team:
+        return {"ok": False, "error": f"Could not identify team '{team_query}'."}
+    avail = availability.lower().strip()
+    if avail not in ("available", "busy"):
+        return {"ok": False, "error": "Availability must be 'available' or 'busy'."}
+    team.availability = avail  # type: ignore[assignment]
+    fx.state_changed = True
+    return {"ok": True, "team_name": team.name, "availability": team.availability.upper()}
+
+
+# ---------------------------------------------------------------------------
+# Gemini Agentic Tool-Calling Loop
+# ---------------------------------------------------------------------------
+
+
+def _run_gemini_agentic_loop(
+    req: AomiChatRequest, state: ScenarioState, fx: _TurnSideEffects
+) -> str | None:
+    """Run Gemini with function-calling tools and conversation history."""
     if not settings.gemini_api_key.strip():
         return None
     try:
         from google import genai
         from google.genai import types
+    except Exception as exc:
+        logger.warning("google-genai unavailable: %s", exc)
+        return None
 
-        client = genai.Client(
-            api_key=settings.gemini_api_key,
-            http_options=types.HttpOptions(api_version="v1beta"),
-        )
-        ctx = _build_context_snapshot(state)
-        prompt = (
-            "You are AOMI (Advanced Operational Management Intelligence) for urban flood response in Koramangala & Ejipura.\n"
-            "Given the live operational state JSON and the operator's message, extract the structured intent and target entities.\n"
-            "Available intents: status_overview, list_roads, list_incidents, list_teams, list_shelters, coverage_gaps, "
-            "find_route, mark_location, disrupt_road, assign_team, toggle_shelter, general_advice.\n"
-            f"Live State:\n{json.dumps(ctx)}\n\n"
-            f"Operator Message: {message}"
-        )
-        for model_name in dict.fromkeys([settings.gemini_model, "gemini-3.5-flash-lite"]):
-            try:
+    client = genai.Client(
+        api_key=settings.gemini_api_key,
+        http_options=types.HttpOptions(api_version="v1beta"),
+    )
+
+    # Define tool declarations cleanly
+    tool_decls = [
+        types.FunctionDeclaration(
+            name="get_operational_overview",
+            description="Get a full live snapshot of roads, incidents, teams, and shelters.",
+            parameters=types.Schema(type=types.Type.OBJECT, properties={}),
+        ),
+        types.FunctionDeclaration(
+            name="list_roads",
+            description="List blocked and/or degraded OSM road names.",
+            parameters=types.Schema(
+                type=types.Type.OBJECT,
+                properties={
+                    "status_filter": types.Schema(
+                        type=types.Type.STRING,
+                        description="Filter: 'all', 'blocked', or 'degraded'",
+                    )
+                },
+            ),
+        ),
+        types.FunctionDeclaration(
+            name="list_incidents",
+            description="List incidents with urgency, priority, verification, status, and assigned teams.",
+            parameters=types.Schema(
+                type=types.Type.OBJECT,
+                properties={
+                    "status_filter": types.Schema(
+                        type=types.Type.STRING,
+                        description="Filter: 'all', 'active', or 'resolved'",
+                    )
+                },
+            ),
+        ),
+        types.FunctionDeclaration(
+            name="list_teams",
+            description="List all 5 rescue teams, their availability, capabilities, capacity, and assigned incidents.",
+            parameters=types.Schema(type=types.Type.OBJECT, properties={}),
+        ),
+        types.FunctionDeclaration(
+            name="list_shelters",
+            description="List all relief shelters, their occupancy, capacity, and availability status.",
+            parameters=types.Schema(type=types.Type.OBJECT, properties={}),
+        ),
+        types.FunctionDeclaration(
+            name="analyze_coverage_gaps",
+            description="Compute FR-04 response coverage gap scores across Koramangala & Ejipura zones.",
+            parameters=types.Schema(type=types.Type.OBJECT, properties={}),
+        ),
+        types.FunctionDeclaration(
+            name="mark_location_on_map",
+            description="Pin/mark a landmark, incident, team, or shelter on the tactical map.",
+            parameters=types.Schema(
+                type=types.Type.OBJECT,
+                properties={
+                    "query": types.Schema(type=types.Type.STRING, description="Place, landmark, incident ID, team, or shelter name")
+                },
+                required=["query"],
+            ),
+        ),
+        types.FunctionDeclaration(
+            name="find_optimal_route",
+            description="Compute the shortest open OSM road path between two locations/entities and draw it on the map.",
+            parameters=types.Schema(
+                type=types.Type.OBJECT,
+                properties={
+                    "origin": types.Schema(type=types.Type.STRING, description="Starting team, landmark, or incident"),
+                    "destination": types.Schema(type=types.Type.STRING, description="Destination incident, shelter, or landmark"),
+                },
+                required=["origin", "destination"],
+            ),
+        ),
+        types.FunctionDeclaration(
+            name="update_road_status",
+            description="Block, degrade (3x slowdown), or reopen an OSM road by name.",
+            parameters=types.Schema(
+                type=types.Type.OBJECT,
+                properties={
+                    "road_name": types.Schema(type=types.Type.STRING, description="Road name e.g. '80 Feet Road', 'Ejipura Main Road'"),
+                    "status": types.Schema(type=types.Type.STRING, description="'blocked', 'degraded', or 'open'"),
+                },
+                required=["road_name", "status"],
+            ),
+        ),
+        types.FunctionDeclaration(
+            name="set_shelter_availability",
+            description="Mark a relief shelter as 'available' or 'unavailable'.",
+            parameters=types.Schema(
+                type=types.Type.OBJECT,
+                properties={
+                    "shelter_query": types.Schema(type=types.Type.STRING, description="Shelter ID or neighborhood/name e.g. 'shelter 2', 'Ejipura', '8th Block'"),
+                    "availability": types.Schema(type=types.Type.STRING, description="'available' or 'unavailable'"),
+                },
+                required=["shelter_query", "availability"],
+            ),
+        ),
+        types.FunctionDeclaration(
+            name="dispatch_team",
+            description="Dispatch or assign a rescue team to an incident. If target_incident_query is omitted, dispatches to the team's already-assigned incident or returns verified open incidents so you can ask the operator.",
+            parameters=types.Schema(
+                type=types.Type.OBJECT,
+                properties={
+                    "team_query": types.Schema(type=types.Type.STRING, description="Team name or ID e.g. 'Alpha', 'Bravo', 'Delta', 'team-1'"),
+                    "target_incident_query": types.Schema(type=types.Type.STRING, description="Optional target incident ID e.g. 'INC-101'"),
+                },
+                required=["team_query"],
+            ),
+        ),
+        types.FunctionDeclaration(
+            name="resolve_incident",
+            description="Mark a verified incident as resolved and free/reassign its teams.",
+            parameters=types.Schema(
+                type=types.Type.OBJECT,
+                properties={
+                    "incident_query": types.Schema(type=types.Type.STRING, description="Incident ID e.g. 'INC-101'")
+                },
+                required=["incident_query"],
+            ),
+        ),
+        types.FunctionDeclaration(
+            name="set_team_availability",
+            description="Set a rescue team's availability to 'available' or 'busy'.",
+            parameters=types.Schema(
+                type=types.Type.OBJECT,
+                properties={
+                    "team_query": types.Schema(type=types.Type.STRING, description="Team name or ID"),
+                    "availability": types.Schema(type=types.Type.STRING, description="'available' or 'busy'"),
+                },
+                required=["team_query", "availability"],
+            ),
+        ),
+    ]
+
+    def dispatch_tool_call(name: str, args: dict[str, Any]) -> dict[str, Any]:
+        if name == "get_operational_overview":
+            return _tool_get_operational_overview(state, fx)
+        if name == "list_roads":
+            return _tool_list_roads(state, fx, str(args.get("status_filter", "all")))
+        if name == "list_incidents":
+            return _tool_list_incidents(state, fx, str(args.get("status_filter", "all")))
+        if name == "list_teams":
+            return _tool_list_teams(state, fx)
+        if name == "list_shelters":
+            return _tool_list_shelters(state, fx)
+        if name == "analyze_coverage_gaps":
+            return _tool_analyze_coverage_gaps(state, fx)
+        if name == "mark_location_on_map":
+            return _tool_mark_location_on_map(state, fx, str(args.get("query", "")))
+        if name == "find_optimal_route":
+            return _tool_find_optimal_route(
+                state, fx, str(args.get("origin", "")), str(args.get("destination", ""))
+            )
+        if name == "update_road_status":
+            return _tool_update_road_status(
+                state,
+                fx,
+                str(args.get("road_name", "")),
+                str(args.get("status", "blocked")),
+                force=req.force,
+            )
+        if name == "set_shelter_availability":
+            return _tool_set_shelter_availability(
+                state,
+                fx,
+                str(args.get("shelter_query", "")),
+                str(args.get("availability", "")),
+            )
+        if name == "dispatch_team":
+            return _tool_dispatch_team(
+                state,
+                fx,
+                str(args.get("team_query", "")),
+                str(args.get("target_incident_query", "")),
+                force=req.force,
+            )
+        if name == "resolve_incident":
+            return _tool_resolve_incident(state, fx, str(args.get("incident_query", "")))
+        if name == "set_team_availability":
+            return _tool_set_team_availability(
+                state,
+                fx,
+                str(args.get("team_query", "")),
+                str(args.get("availability", "")),
+            )
+        return {"ok": False, "error": f"Unknown tool '{name}'."}
+
+    system_instruction = (
+        "You are AOMI (Advanced Operational Management Intelligence), an intelligent, conversational AI copilot "
+        "for urban flood emergency management in Koramangala & Ejipura, Bengaluru.\n\n"
+        "RULES:\n"
+        "1. Always use your tools to inspect live state or execute actions. Never invent road names, ETAs, coordinates, or entity IDs.\n"
+        "2. Be natural, flexible, clear, and concise. Format key names/IDs with **bold** and use short bullet points when listing items.\n"
+        "3. If the operator asks you to do something you CANNOT do with your tools (e.g., call 112/911, send SMS/emails, deploy helicopters/drones, "
+        "delete incidents, modify weather, or control external systems), clearly and honestly state that you do NOT have the capability/tool to do that, "
+        "and mention what you can do instead. Never execute an unrelated tool.\n"
+        "4. If the operator asks to dispatch a team without specifying a target incident and the tool returns `needs_clarification`, "
+        "ask the operator clearly which incident to dispatch that team to (listing the verified open options).\n"
+        "5. If a tool returns `blocked_by_critique`, explain the operational risk and recommendation clearly so the operator can choose the alternative or override."
+    )
+
+    contents: list[types.Content] = []
+    for h in req.history[-8:]:
+        role = "user" if h.role == "user" else "model"
+        contents.append(types.Content(role=role, parts=[types.Part.from_text(text=h.content)]))
+    contents.append(types.Content(role="user", parts=[types.Part.from_text(text=req.message)]))
+
+    for model_name in dict.fromkeys([settings.gemini_model, "gemini-2.5-flash"]):
+        try:
+            convo = list(contents)
+            for _ in range(4):
                 resp = client.models.generate_content(
                     model=model_name,
-                    contents=prompt,
+                    contents=convo,
                     config=types.GenerateContentConfig(
-                        response_mime_type="application/json",
-                        response_schema=_AomiGeminiPlan,
-                        temperature=0.1,
+                        system_instruction=system_instruction,
+                        tools=[types.Tool(function_declarations=tool_decls)],
+                        temperature=0.35,
                     ),
                 )
-                if resp and resp.text:
-                    return _AomiGeminiPlan.model_validate(json.loads(resp.text))
-            except Exception as exc:
-                logger.warning("AOMI Gemini %s failed: %s", model_name, exc)
-    except Exception as exc:
-        logger.warning("AOMI Gemini setup failed: %s", exc)
+                if not resp.candidates:
+                    break
+                candidate = resp.candidates[0]
+                parts = candidate.content.parts if candidate.content and candidate.content.parts else []
+                fn_calls = [p.function_call for p in parts if p.function_call is not None]
+
+                if not fn_calls:
+                    text = resp.text or ""
+                    if text.strip():
+                        return text.strip()
+                    break
+
+                convo.append(candidate.content)
+                fn_response_parts = []
+                for fc in fn_calls:
+                    result = dispatch_tool_call(fc.name, dict(fc.args or {}))
+                    fn_response_parts.append(
+                        types.Part.from_function_response(
+                            name=fc.name,
+                            response={"result": result},
+                        )
+                    )
+                convo.append(types.Content(role="user", parts=fn_response_parts))
+        except Exception as exc:
+            logger.warning("AOMI Gemini agentic %s failed: %s", model_name, exc)
+
     return None
 
 
-def _parse_plan_locally(message: str, state: ScenarioState) -> _AomiGeminiPlan:
-    """Deterministic fallback intent parser when Gemini is unavailable."""
-    lower = message.lower()
+# ---------------------------------------------------------------------------
+# Deterministic Local Fallback (used when Gemini API key is unset/offline)
+# ---------------------------------------------------------------------------
 
-    # Check team assignment
-    matched_team = next(
-        (
-            t.id
-            for t in state.teams.values()
-            if t.id.lower() in lower or t.name.split(" ")[0].lower() in lower
-        ),
-        "",
-    )
-    matched_inc = next(
-        (i.id for i in state.incidents.values() if i.id.lower() in lower),
-        "",
-    )
-    matched_shelter = next(
-        (
-            s.id
-            for s in state.shelters.values()
-            if s.id.lower() in lower or s.name.split(" ")[0].lower() in lower
-        ),
-        "",
-    )
 
-    if any(k in lower for k in ["assign", "dispatch", "send"]) and matched_team and matched_inc:
-        return _AomiGeminiPlan(
-            intent="assign_team",
-            target_team_id=matched_team,
-            target_incident_id=matched_inc,
+def _run_local_fallback(
+    req: AomiChatRequest, state: ScenarioState, fx: _TurnSideEffects
+) -> str:
+    lower = req.message.lower().strip()
+    matched_team = _match_team_id(lower, state)
+    matched_inc = _match_incident_id(lower, state)
+    matched_shelter = _match_shelter_id(lower, state)
+
+    # 0. Explicitly decline clearly unsupported / out-of-scope requests
+    if any(
+        k in lower
+        for k in [
+            "pizza",
+            "order ",
+            "call 911",
+            "call 112",
+            "phone ",
+            "send sms",
+            "send email",
+            "helicopter",
+            "airlift",
+            "drone",
+            "delete incident",
+            "weather forecast",
+            "play music",
+        ]
+    ):
+        fx.intent = "unsupported"
+        return (
+            "I don't have the capability or tool to perform that action. "
+            "Within **Koramangala & Ejipura** operations, I can inspect live status, mark locations on the map, "
+            "calculate optimal routes, block/degrade/reopen roads, mark shelters available/unavailable, "
+            "dispatch rescue teams, and resolve incidents."
         )
 
+    # 1. Shelter availability updates FIRST (before road close/open!)
+    if (any(k in lower for k in ["shelter", "camp"]) or matched_shelter) and any(
+        k in lower for k in ["unavailable", "close", "closed", "available", "open", "full", "reopen"]
+    ):
+        action = (
+            "unavailable"
+            if any(k in lower for k in ["unavailable", "close", "closed", "full"])
+            else "available"
+        )
+        res = _tool_set_shelter_availability(state, fx, matched_shelter or req.message, action)
+        if not res["ok"]:
+            opts = ", ".join(f"{s['name']} (`{s['id']}`)" for s in res.get("shelters", []))
+            return f"Please specify which shelter to update: {opts}."
+        return f"Updated **{res['shelter_name']}** (`{res['shelter_id']}`) to **`{res['availability']}`**."
+
+    # 2. Resolve incident
+    if any(k in lower for k in ["resolve", "complete", "clear incident"]) and matched_inc:
+        res = _tool_resolve_incident(state, fx, matched_inc)
+        if not res["ok"]:
+            return res["error"]
+        return f"Marked **{matched_inc.upper()}** as **`RESOLVED`** and updated fleet assignments."
+
+    # 3. Dispatch / assign team (with or without target incident)
+    if any(k in lower for k in ["assign", "dispatch", "send", "deploy"]) and matched_team:
+        res = _tool_dispatch_team(state, fx, matched_team, matched_inc, force=req.force)
+        if res.get("needs_clarification"):
+            opts = "\n".join(
+                f"- **{o['id']}** ({o['urgency'].upper()}) — {o['location']} (needs `{o['required_capability']}`)"
+                for o in res.get("verified_open_incidents", [])
+            )
+            return f"**{res['team_name']}** does not have a target incident set yet. Where should I dispatch it?\n{opts}"
+        if res.get("blocked_by_critique"):
+            c = res["critique"]
+            return f"**Decision Critique ({c['title']}):** {c['reason']}\n**Recommendation:** {c['recommendation']}"
+        if not res["ok"]:
+            return res["error"]
+        return (
+            f"Dispatched **{res['team_name']}** to **{res['incident_id']}** (*{res['location']}*).\n"
+            f"- **Modelled ETA:** `{res['eta_sec']}s` ({res['distance_m']} m)"
+        )
+
+    # 4. Road disruption
     if any(k in lower for k in ["block ", "close ", "degrade ", "open ", "unblock "]):
-        action: Literal["blocked", "degraded", "open"] = (
+        status = (
             "open"
-            if any(k in lower for k in ["open ", "unblock ", "clear "])
+            if any(k in lower for k in ["open ", "unblock ", "reopen "])
             else "degraded"
             if "degrade" in lower
             else "blocked"
         )
         road_name = re.sub(
-            r".*?\b(block|close|degrade|open|unblock)\s+(?:the\s+)?", "", lower
+            r".*?\b(block|close|degrade|open|unblock|reopen)\s+(?:the\s+)?", "", lower
         ).strip(" .?!")
-        return _AomiGeminiPlan(
-            intent="disrupt_road",
-            target_road_name=road_name,
-            road_action=action,
-        )
+        res = _tool_update_road_status(state, fx, road_name, status, force=req.force)
+        if res.get("blocked_by_critique"):
+            c = res["critique"]
+            return f"**Critique before blocking `{res['road_name']}`:** {c['reason']}\n\n**Recommendation:** {c['recommendation']}"
+        if not res["ok"]:
+            return (
+                f"No OSM road segments matched `{road_name}` in Koramangala & Ejipura. "
+                "Try e.g. `80 Feet Road`, `100 Feet Road`, `Ejipura Main Road`, or `Inner Ring Road`."
+            )
+        return f"Updated **{res['updated_segments']}** road segment(s) matching **{res['road_name']}** to **`{res['new_status']}`**."
 
-    if any(k in lower for k in ["shelter", "camp"]) and any(
-        k in lower for k in ["unavailable", "close", "available", "open"]
-    ):
-        s_action: Literal["available", "unavailable"] = (
-            "unavailable" if any(k in lower for k in ["unavailable", "close"]) else "available"
-        )
-        return _AomiGeminiPlan(
-            intent="toggle_shelter",
-            target_shelter_id=matched_shelter or "shelter-1",
-            shelter_action=s_action,
-        )
-
+    # 5. Optimal route
     m_route = re.search(r"from\s+(.+?)\s+to\s+(.+)", lower)
     if m_route or any(k in lower for k in ["path", "route", "fastest way", "how to get"]):
         orig = m_route.group(1).strip(" .?!") if m_route else (matched_team or "")
         dest = m_route.group(2).strip(" .?!") if m_route else (matched_inc or "")
-        return _AomiGeminiPlan(
-            intent="find_route",
-            origin_query=orig,
-            destination_query=dest,
+        if not orig or not dest:
+            return "Please specify both an origin and destination (e.g., *'Find optimal path from Bravo to INC-101'*)."
+        res = _tool_find_optimal_route(state, fx, orig, dest)
+        if not res["ok"]:
+            return res["error"]
+        return (
+            f"**Optimal Route Calculated:** **{res['origin']}** → **{res['destination']}**\n"
+            f"- **Modelled Travel Time:** `{res['travel_time_sec']}s` (~{res['travel_time_min']} min)\n"
+            f"- **Distance:** `{res['distance_m']} m` on current open OSM road graph"
         )
 
+    # 6. Mark / locate on map
     if any(k in lower for k in ["where is", "mark ", "locate ", "show on map", "pin "]):
-        loc_q = re.sub(
-            r".*?\b(where is|mark|locate|show on map|pin)\s+", "", lower
-        ).strip(" .?!")
-        return _AomiGeminiPlan(intent="mark_location", location_query=loc_q or message)
+        loc_q = re.sub(r".*?\b(where is|mark|locate|show on map|pin)\s+", "", lower).strip(" .?!")
+        res = _tool_mark_location_on_map(state, fx, loc_q or req.message)
+        if not res["ok"]:
+            return res["error"]
+        return f"Marked **{res['label']}** on the map at `({res['lat']}, {res['lon']})`."
 
+    # 7. Queries
     if any(k in lower for k in ["blocked", "degraded", "road", "disrupt"]):
-        return _AomiGeminiPlan(intent="list_roads")
-    if any(k in lower for k in ["gap", "underserved", "blindspot", "zone"]):
-        return _AomiGeminiPlan(intent="coverage_gaps")
-    if any(k in lower for k in ["shelter", "camp", "occupancy"]):
-        return _AomiGeminiPlan(intent="list_shelters")
-    if any(k in lower for k in ["team", "fleet", "alpha", "bravo", "charlie", "delta", "echo"]):
-        return _AomiGeminiPlan(intent="list_teams")
-    if any(k in lower for k in ["incident", "emergency", "report", "critical"]):
-        return _AomiGeminiPlan(intent="list_incidents")
+        res = _tool_list_roads(state, fx)
+        if not res["blocked_roads"] and not res["degraded_roads"]:
+            return f"All {res['total_edges']} OSM road segments in Koramangala & Ejipura are currently **OPEN**."
+        parts = []
+        if res["blocked_roads"]:
+            parts.append(f"**Blocked Roads ({len(res['blocked_roads'])}):** {', '.join(res['blocked_roads'])}")
+        if res["degraded_roads"]:
+            parts.append(f"**Degraded Roads ({len(res['degraded_roads'])}, 3× travel time):** {', '.join(res['degraded_roads'])}")
+        return "\n".join(parts)
 
-    return _AomiGeminiPlan(intent="status_overview")
+    if any(k in lower for k in ["gap", "underserved", "blindspot", "zone"]):
+        res = _tool_analyze_coverage_gaps(state, fx)
+        lines = ["**Top Potential Response-Gap Zones (FR-04):**"]
+        for z in res["zones"][:3]:
+            lines.append(f"- **{z['name']}**: Gap Score `{z['gap_score']}` (**{z['gap_level'].upper()}**) — {z['contributing_factors'][0]}")
+        return "\n".join(lines)
+
+    if any(k in lower for k in ["shelter", "camp", "occupancy"]):
+        res = _tool_list_shelters(state, fx)
+        lines = [f"**Relief Shelters ({len(res['shelters'])}):**"]
+        for s in res["shelters"]:
+            pct = round((s["occupancy"] / s["capacity"]) * 100) if s["capacity"] else 0
+            lines.append(f"- **{s['name']}** (`{s['id']}`): **{s['availability'].upper()}** · Occupancy `{s['occupancy']}/{s['capacity']}` ({pct}%)")
+        return "\n".join(lines)
+
+    if any(k in lower for k in ["team", "fleet", "alpha", "bravo", "charlie", "delta", "echo"]):
+        res = _tool_list_teams(state, fx)
+        lines = [f"**Rescue Fleet Status ({len(res['teams'])} units):**"]
+        for t in res["teams"]:
+            assigned = ", ".join(i.upper() for i in t["assigned_incident_ids"]) if t["assigned_incident_ids"] else "None"
+            lines.append(f"- **{t['name']}** (`{t['id']}`): **{t['availability'].upper()}** · Cap `{t['capacity']}` · Assigned: `{assigned}`")
+        return "\n".join(lines)
+
+    if any(k in lower for k in ["incident", "emergency", "report", "critical"]):
+        res = _tool_list_incidents(state, fx)
+        lines = [f"**Active & Logged Incidents ({res['count']}):**"]
+        for inc in res["incidents"]:
+            lines.append(
+                f"- **{inc['id'].upper()}** [{inc['urgency'].upper()} · P{inc['priority_score']}] "
+                f"at *{inc['location_hint']}* — Status: `{inc['status']}`"
+            )
+        return "\n".join(lines)
+
+    if any(k in lower for k in ["status", "overview", "brief", "summary", "hello", "hi", "help", "what can you do"]):
+        ov = _tool_get_operational_overview(state, fx)
+        open_crit = sum(1 for i in ov["incidents"] if i["status"] != "resolved" and i["urgency"] == "critical")
+        avail_teams = sum(1 for t in ov["teams"] if t["availability"] == "available")
+        avail_shelters = sum(1 for s in ov["shelters"] if s["availability"] == "available")
+        return (
+            f"**AOMI Operational Briefing — {ov['area']}**\n"
+            f"- **Incidents:** `{len(ov['incidents'])}` total (`{open_crit}` active critical)\n"
+            f"- **Rescue Fleet:** `{avail_teams}/{len(ov['teams'])}` teams available\n"
+            f"- **Road Network:** `{len(ov['roads']['blocked_road_names'])}` blocked, `{len(ov['roads']['degraded_road_names'])}` degraded\n"
+            f"- **Shelters:** `{avail_shelters}/{len(ov['shelters'])}` available"
+        )
+
+    # Unsupported / out-of-scope request
+    fx.intent = "unsupported"
+    return (
+        "I don't have the capability or tool to perform that action. "
+        "Within **Koramangala & Ejipura** operations, I can inspect live status, mark locations on the map, "
+        "calculate optimal routes, block/degrade/reopen roads, mark shelters available/unavailable, "
+        "dispatch rescue teams, and resolve incidents."
+    )
 
 
 def process_aomi_chat(req: AomiChatRequest, state: ScenarioState) -> dict[str, Any]:
-    """Process an operator message, optionally execute or critique an action, and return structured map/UI updates."""
+    """Process an operator message using Gemini agentic tool-calling with deterministic fallback."""
     assert state.network is not None
-    plan = _parse_plan_with_gemini(req.message, state) or _parse_plan_locally(req.message, state)
+    fx = _TurnSideEffects()
 
-    response: dict[str, Any] = {
-        "reply": "",
-        "intent": plan.intent,
-        "state_changed": False,
-        "critique": None,
-        "suggested_alternative": None,
-        "map_focus": None,
-        "map_route": None,
+    reply = _run_gemini_agentic_loop(req, state, fx)
+    if not reply:
+        reply = _run_local_fallback(req, state, fx)
+
+    return {
+        "reply": reply,
+        "intent": fx.intent,
+        "state_changed": fx.state_changed,
+        "critique": fx.critique,
+        "suggested_alternative": fx.suggested_alternative,
+        "map_focus": fx.map_focus,
+        "map_route": fx.map_route,
     }
-
-    if plan.intent == "list_roads":
-        blocked = sorted({e.name for e in state.network.edges.values() if e.status == RoadStatus.BLOCKED})
-        degraded = sorted({e.name for e in state.network.edges.values() if e.status == RoadStatus.DEGRADED})
-        if not blocked and not degraded:
-            response["reply"] = (
-                f"All {len(state.network.edges)} OSM road segments in Koramangala & Ejipura are currently **OPEN** with no simulated closures or flood slowdowns."
-            )
-        else:
-            parts = []
-            if blocked:
-                parts.append(f"**Blocked Roads ({len(blocked)}):** {', '.join(blocked)}")
-            if degraded:
-                parts.append(f"**Degraded Roads ({len(degraded)}, 3× travel time):** {', '.join(degraded)}")
-            response["reply"] = "\n".join(parts)
-        return response
-
-    if plan.intent == "list_incidents":
-        lines = [f"**Active & Logged Incidents ({len(state.incidents)}):**"]
-        for inc in sorted(state.incidents.values(), key=lambda x: x.priority_score, reverse=True):
-            lines.append(
-                f"- **{inc.id.upper()}** [{inc.urgency.value.upper()} · P{inc.priority_score}] "
-                f"at *{inc.location_hint}* — Needs `{inc.need_type.value}` · Status: `{inc.status.value}` ({inc.verification.value})"
-            )
-        response["reply"] = "\n".join(lines)
-        return response
-
-    if plan.intent == "list_teams":
-        lines = [f"**Rescue Fleet Status ({len(state.teams)} units):**"]
-        for t in state.teams.values():
-            assigned = ", ".join(i.upper() for i in t.assigned_incident_ids) if t.assigned_incident_ids else "None"
-            lines.append(
-                f"- **{t.name}** (`{t.id}`): **{t.availability.upper()}** · Cap `{t.capacity}` · "
-                f"Capabilities: `{', '.join(t.capabilities)}` · Assigned: `{assigned}`"
-            )
-        response["reply"] = "\n".join(lines)
-        return response
-
-    if plan.intent == "list_shelters":
-        lines = [f"**Relief Shelters ({len(state.shelters)}):**"]
-        for s in state.shelters.values():
-            pct = round((s.simulated_occupancy / s.capacity) * 100) if s.capacity else 0
-            lines.append(
-                f"- **{s.name.replace(' (Simulated)', '')}** (`{s.id}`): **{s.availability.upper()}** · "
-                f"Occupancy `{s.simulated_occupancy}/{s.capacity}` ({pct}%)"
-            )
-        response["reply"] = "\n".join(lines)
-        return response
-
-    if plan.intent == "coverage_gaps":
-        gaps = compute_zone_gaps(
-            network=state.network,
-            zones=state.zones,
-            teams=list(state.teams.values()),
-            incidents=list(state.incidents.values()),
-        )
-        top = gaps["zones"][:3]
-        lines = ["**Top Potential Response-Gap Zones (FR-04):**"]
-        for z in top:
-            lines.append(
-                f"- **{z['name']}**: Gap Score `{z['gap_score']}` (**{z['gap_level'].upper()}**) — {z['contributing_factors'][0]}"
-            )
-        lines.append(f"\n*{gaps['note']}*")
-        response["reply"] = "\n".join(lines)
-        return response
-
-    if plan.intent == "mark_location":
-        coords, label = _resolve_place_coords(plan.location_query or req.message, state)
-        if coords is None:
-            response["reply"] = (
-                f"I couldn't pinpoint `{plan.location_query}` to a verified landmark or entity inside Koramangala & Ejipura. "
-                "Try naming an incident (`INC-102`), team (`Alpha`), shelter, or landmark (`Sony World`, `Ejipura Main Road`, `80 Feet Road`)."
-            )
-            return response
-        response["map_focus"] = {"lat": coords.lat, "lon": coords.lon, "label": label}
-        response["reply"] = f"Marked **{label}** on the map at `({coords.lat}, {coords.lon})`."
-        return response
-
-    if plan.intent == "find_route":
-        orig_coords, orig_label = _resolve_place_coords(plan.origin_query, state)
-        dest_coords, dest_label = _resolve_place_coords(plan.destination_query, state)
-        if not orig_coords or not dest_coords:
-            response["reply"] = (
-                "Please specify both a clear origin and destination (e.g., *'Find optimal path from Bravo to INC-101'* or *'Route from Sony World to Indoor Stadium'*)."
-            )
-            return response
-
-        active_dg = state.network.active_digraph()
-        res = shortest_path_between(active_dg, state.network, orig_coords, dest_coords)
-        if res is None:
-            response["reply"] = (
-                f"No open road path currently exists between **{orig_label}** and **{dest_label}** due to road closures."
-            )
-            return response
-        t_sec, dist_m, path_coords, _ = res
-        response["map_route"] = {
-            "origin_label": orig_label,
-            "destination_label": dest_label,
-            "travel_time_sec": t_sec,
-            "distance_m": dist_m,
-            "path_coords": path_coords,
-        }
-        response["reply"] = (
-            f"**Optimal Route Calculated:** **{orig_label}** → **{dest_label}**\n"
-            f"- **Modelled Travel Time:** `{round(t_sec)}s` (~{max(1, round(t_sec / 60))} min)\n"
-            f"- **Distance:** `{dist_m:.0f} m` on current open OSM road graph\n"
-            "I have highlighted this path on the map."
-        )
-        return response
-
-    if plan.intent == "disrupt_road":
-        road_query = plan.target_road_name or req.message
-        edge_ids = _find_matching_edges(road_query, state)
-        if not edge_ids:
-            response["reply"] = (
-                f"No OSM road segments matched `{road_query}` in Koramangala & Ejipura. Try e.g. `80 Feet Road`, `100 Feet Road`, `Ejipura Main Road`, or `Inner Ring Road`."
-            )
-            return response
-
-        target_status = RoadStatus(plan.road_action or "blocked")
-        # Critique if blocking a major road when active incidents depend on it
-        sample_edge = state.network.edges[edge_ids[0]]
-        if target_status == RoadStatus.BLOCKED and not req.force and sample_edge.road_type in ("primary", "secondary", "trunk"):
-            response["critique"] = {
-                "severity": "warning",
-                "title": f"Operational Risk: Blocking Major Arterial ({sample_edge.name})",
-                "reason": (
-                    f"'{sample_edge.name}' is a `{sample_edge.road_type}` corridor ({len(edge_ids)} segments). "
-                    "Blocking it may isolate nearby blocks or significantly increase rescue travel times."
-                ),
-                "recommendation": "Consider marking it **Degraded (3× slowdown)** instead if partial floodwater is passable, or confirm to force full closure.",
-            }
-            response["suggested_alternative"] = {
-                "label": f"Degrade {sample_edge.name} (3×) Instead",
-                "message": f"degrade {sample_edge.name}",
-            }
-            response["reply"] = (
-                f"**Critique before blocking `{sample_edge.name}`:**\n"
-                f"{response['critique']['reason']}\n\n"
-                f"**Recommendation:** {response['critique']['recommendation']}"
-            )
-            return response
-
-        updated = apply_road_disruptions(
-            network=state.network,
-            edge_ids=edge_ids,
-            status=target_status,
-            apply_reverse=True,
-        )
-        response["state_changed"] = True
-        response["reply"] = (
-            f"Updated **{len(updated)}** road segment(s) matching **{sample_edge.name}** to **`{target_status.value.upper()}`**."
-        )
-        return response
-
-    if plan.intent == "assign_team":
-        team = state.teams.get(plan.target_team_id)
-        inc = state.incidents.get(plan.target_incident_id)
-        if not team or not inc:
-            response["reply"] = (
-                "Please specify a valid team (`Alpha`, `Bravo`, `Charlie`, `Delta`, `Echo`) and incident (`INC-101`–`INC-106`)."
-            )
-            return response
-
-        if inc.coordinates is None or inc.verification != VerificationStatus.VERIFIED:
-            response["critique"] = {
-                "severity": "critical",
-                "title": f"Blocked: {inc.id.upper()} Location Unverified",
-                "reason": f"{inc.id.upper()} has unverified coordinates. Dispatching without operator verification violates safety rules.",
-                "recommendation": "Pin and verify the incident location on the map first.",
-            }
-            response["reply"] = (
-                f"**Cannot assign {team.name} to {inc.id.upper()}:** {inc.id.upper()} has an unverified location. Please pin its location on the map first."
-            )
-            return response
-
-        # Critique 1: Team busy
-        if team.availability != "available" and not req.force:
-            better = _find_best_team_for_incident(inc, state)
-            response["critique"] = {
-                "severity": "warning",
-                "title": f"{team.name} is Currently {team.availability.upper()}",
-                "reason": f"{team.name} is currently `{team.availability}` and unavailable for immediate dispatch.",
-                "recommendation": (
-                    f"Assign **{better.name}** instead (available & supports `{inc.required_capability}`)."
-                    if better
-                    else "Wait until the team becomes available or override."
-                ),
-            }
-            if better:
-                response["suggested_alternative"] = {
-                    "label": f"Assign {better.name.split(' ')[0]} Instead",
-                    "message": f"assign {better.id} to {inc.id}",
-                }
-            response["reply"] = (
-                f"**Decision Critique:** {team.name} is currently **{team.availability.upper()}**.\n"
-                f"{response['critique']['recommendation']}"
-            )
-            return response
-
-        # Critique 2: Capability mismatch
-        if inc.required_capability not in team.capabilities and not req.force:
-            better = _find_best_team_for_incident(inc, state)
-            response["critique"] = {
-                "severity": "warning",
-                "title": f"Capability Mismatch for {inc.id.upper()}",
-                "reason": (
-                    f"**{inc.id.upper()}** is a `{inc.urgency.value.upper()}` incident requiring **`{inc.required_capability}`**, "
-                    f"but **{team.name}** only has `{', '.join(team.capabilities)}`."
-                ),
-                "recommendation": (
-                    f"Dispatch **{better.name}** instead — it is available and equipped for `{inc.required_capability}`."
-                    if better
-                    else "No primary-capability unit is free; you may force this alternate assignment if urgent."
-                ),
-            }
-            if better:
-                response["suggested_alternative"] = {
-                    "label": f"Assign {better.name.split(' ')[0]} Instead",
-                    "message": f"assign {better.id} to {inc.id}",
-                }
-            response["reply"] = (
-                f"**Decision Critique:** Assigning **{team.name}** to **{inc.id.upper()}** is suboptimal.\n"
-                f"- {response['critique']['reason']}\n"
-                f"- **Better Option:** {response['critique']['recommendation']}"
-            )
-            return response
-
-        # Execute assignment
-        active_dg = state.network.active_digraph()
-        res = shortest_path_between(active_dg, state.network, team.coordinates, inc.coordinates)
-        if res is None:
-            response["reply"] = f"**{inc.id.upper()}** is currently unreachable from **{team.name}** due to blocked roads."
-            return response
-
-        activate_dispatch(
-            teams=state.teams,
-            incidents=state.incidents,
-            assignments=[DispatchAssignmentRef(team_id=team.id, incident_id=inc.id)],
-        )
-        t_sec, dist_m, path_coords, _ = res
-        response["state_changed"] = True
-        response["map_route"] = {
-            "origin_label": team.name,
-            "destination_label": f"{inc.id.upper()} ({inc.location_hint})",
-            "travel_time_sec": t_sec,
-            "distance_m": dist_m,
-            "path_coords": path_coords,
-        }
-        response["reply"] = (
-            f"Assigned **{team.name}** to **{inc.id.upper()}** (*{inc.location_hint}*).\n"
-            f"- **Modelled ETA:** `{round(t_sec)}s` ({dist_m:.0f} m)"
-        )
-        return response
-
-    if plan.intent == "toggle_shelter":
-        sh = state.shelters.get(plan.target_shelter_id)
-        if not sh:
-            response["reply"] = "Shelter not found. Available IDs: `shelter-1` to `shelter-4`."
-            return response
-        next_avail = plan.shelter_action or ("unavailable" if sh.availability == "available" else "available")
-        sh.availability = next_avail  # type: ignore[assignment]
-        response["state_changed"] = True
-        response["reply"] = f"Updated **{sh.name.replace(' (Simulated)', '')}** (`{sh.id}`) to **`{next_avail.upper()}`**."
-        return response
-
-    # Default: status_overview / general_advice
-    open_crit = [i for i in state.incidents.values() if i.status != IncidentStatus.RESOLVED and i.urgency.value == "critical"]
-    avail_teams = [t for t in state.teams.values() if t.availability == "available"]
-    blocked_cnt = sum(1 for e in state.network.edges.values() if e.status == RoadStatus.BLOCKED)
-    degraded_cnt = sum(1 for e in state.network.edges.values() if e.status == RoadStatus.DEGRADED)
-
-    response["reply"] = (
-        f"**AOMI Operational Briefing — Koramangala & Ejipura**\n"
-        f"- **Incidents:** `{len(state.incidents)}` total (`{len(open_crit)}` active critical)\n"
-        f"- **Rescue Fleet:** `{len(avail_teams)}/{len(state.teams)}` teams available\n"
-        f"- **Road Network:** `{blocked_cnt}` blocked edges, `{degraded_cnt}` degraded edges\n"
-        f"- **Shelters:** `{sum(1 for s in state.shelters.values() if s.availability == 'available')}/{len(state.shelters)}` available\n\n"
-        "Ask me to locate landmarks, find optimal routes, block/degrade roads, or assign teams—I'll also flag any suboptimal or risky decisions."
-    )
-    return response
-
-
-def _find_best_team_for_incident(inc: Any, state: ScenarioState) -> Any | None:
-    assert state.network is not None
-    if inc.coordinates is None:
-        return None
-    active_dg = state.network.active_digraph()
-    best_team = None
-    best_time = float("inf")
-    for t in state.teams.values():
-        if t.availability != "available" or inc.required_capability not in t.capabilities:
-            continue
-        res = shortest_path_between(active_dg, state.network, t.coordinates, inc.coordinates)
-        if res and res[0] < best_time:
-            best_time = res[0]
-            best_team = t
-    return best_team
