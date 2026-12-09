@@ -10,7 +10,7 @@ from app.models.domain import (
     VerificationStatus,
 )
 from app.modules.geospatial import RoadNetwork
-from app.modules.simulation import shortest_path_between
+from app.modules.simulation import shortest_path_between, shortest_path_for_team
 
 
 def activate_dispatch(
@@ -71,6 +71,8 @@ def resolve_incidents_and_dispatch(
                 if not team.assigned_incident_ids and team.id not in freed_team_ids:
                     team.availability = "available"
                     team.busy_remaining_sec = 0.0
+                    if team.is_aerial:
+                        team.aomi_authorized = False
                     freed_team_ids.append(team.id)
 
     # Also allow any already-idle available team (not currently holding assignments) to participate if closer,
@@ -105,11 +107,13 @@ def resolve_incidents_and_dispatch(
         for team in idle_available_teams:
             if team.id in assigned_in_pass:
                 continue
+            if team.is_aerial and not team.aomi_authorized:
+                continue
             if inc.required_capability not in team.capabilities:
                 continue
             if team.capacity < inc.estimated_demand:
                 continue
-            res = shortest_path_between(active_dg, network, team.coordinates, inc.coordinates)
+            res = shortest_path_for_team(active_dg, network, team, inc.coordinates)
             if res is None:
                 continue
             if best_res is None or res[0] < best_res[0]:
@@ -158,7 +162,12 @@ def resolve_incidents_and_dispatch(
         base_coords = team.base_coordinates or team.coordinates
         origin_coords = team.coordinates.model_copy()
 
-        res = shortest_path_between(active_dg, network, origin_coords, base_coords)
+        res = shortest_path_for_team(
+            active_dg,
+            network,
+            team.model_copy(update={"coordinates": origin_coords}),
+            base_coords,
+        )
         if res is not None:
             travel_time_sec, dist_m, path_coords, _ = res
         else:

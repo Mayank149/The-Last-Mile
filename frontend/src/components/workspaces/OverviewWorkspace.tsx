@@ -27,6 +27,7 @@ import {
   formatDuration,
   formatEta,
   getAssignmentKey,
+  getTeamOperationalStatus,
   type ActiveDispatchLeg,
   type AssignmentDispatchState,
 } from "../../utils/eta";
@@ -635,9 +636,21 @@ export default function OverviewWorkspace({
             </div>
             <div className="fleet-header-actions">
               {(() => {
-                const arrivedIncidentIds = Object.values(assignmentDispatchStates)
-                  .filter((s) => s.kind === "incident" && s.arrived)
-                  .map((s) => s.incidentId);
+                const resolvedIds = new Set(
+                  incidents.filter((i) => i.status === "resolved").map((i) => i.id)
+                );
+                const arrivedIncidentIds = Array.from(
+                  new Set(
+                    Object.values(assignmentDispatchStates)
+                      .filter(
+                        (s) =>
+                          s.kind === "incident" &&
+                          s.arrived &&
+                          !resolvedIds.has(s.incidentId)
+                      )
+                      .map((s) => s.incidentId)
+                  )
+                );
                 if (arrivedIncidentIds.length > 0) {
                   return (
                     <button
@@ -660,66 +673,14 @@ export default function OverviewWorkspace({
 
           <div className="fleet-compact-list">
             {teams.map((t) => {
-              const teamLegs = dispatchLegs.filter((l) => l.teamId === t.id);
-              const incidentLegs = teamLegs.filter((l) => l.kind === "incident");
-              const shelterLeg = teamLegs.find((l) => l.kind === "shelter_run");
-              const returnLeg = teamLegs.find((l) => l.kind === "return_to_base");
-              const states = incidentLegs
-                .map((l) => assignmentDispatchStates[getAssignmentKey(l.teamId, l.incidentId)])
-                .filter((s): s is AssignmentDispatchState => Boolean(s));
-              const shelterState = shelterLeg
-                ? assignmentDispatchStates[getAssignmentKey(shelterLeg.teamId, shelterLeg.incidentId)]
-                : undefined;
-              const returnState = returnLeg
-                ? assignmentDispatchStates[getAssignmentKey(returnLeg.teamId, returnLeg.incidentId)]
-                : undefined;
-              const motion = teamMotionStates[t.id];
-
-              let statusLabel = "AT BASE";
-              let badgeCls = "badge-ok";
-              let arrivedIncIdsForTeam: string[] = [];
-
-              if (shelterLeg && shelterState) {
-                if (shelterState.arrived) {
-                  statusLabel = "AT SHELTER";
-                  badgeCls = "badge-ok";
-                } else {
-                  statusLabel = `TO SHELTER · ${formatEta(shelterState.remainingEtaSec)}`;
-                  badgeCls = "badge-warn";
-                }
-              } else if (returnState) {
-                if (returnState.arrived || motion === "at_base") {
-                  statusLabel = "AT BASE";
-                  badgeCls = "badge-ok";
-                } else {
-                  statusLabel = `TO BASE · ${formatEta(returnState.remainingEtaSec)}`;
-                  badgeCls = "badge-warn";
-                }
-              } else if (incidentLegs.length > 0) {
-                const enRouteStates = states.filter((s) => !s.arrived);
-                const allArrived =
-                  (states.length > 0 && enRouteStates.length === 0) || motion === "arrived";
-                if (allArrived) {
-                  arrivedIncIdsForTeam = incidentLegs.map((l) => l.incidentId);
-                  const incList = arrivedIncIdsForTeam.map((id) => id.toUpperCase()).join(", ");
-                  statusLabel = `ARRIVED (${incList})`;
-                  badgeCls = "badge-ok";
-                } else if (enRouteStates.length > 0) {
-                  const nextState = enRouteStates.reduce((best, s) =>
-                    s.remainingEtaSec < best.remainingEtaSec ? s : best
-                  );
-                  statusLabel = `EN ROUTE → ${nextState.incidentId.toUpperCase()} · ${formatEta(
-                    nextState.remainingEtaSec
-                  )}`;
-                  badgeCls = "badge-critical";
-                }
-              } else if (t.availability !== "available") {
-                statusLabel =
-                  t.busy_remaining_sec && t.busy_remaining_sec > 0
-                    ? `BUSY · ${formatEta(t.busy_remaining_sec)} free`
-                    : t.availability.toUpperCase();
-                badgeCls = "badge-warn";
-              }
+              const { label: statusLabel, badgeCls, arrivedIncidentIds: arrivedIncIdsForTeam } =
+                getTeamOperationalStatus({
+                  team: t,
+                  incidents,
+                  dispatchLegs,
+                  assignmentDispatchStates,
+                  motionState: teamMotionStates[t.id],
+                });
 
               return (
                 <div key={t.id} className="fleet-compact-row">

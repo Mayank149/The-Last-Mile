@@ -1,4 +1,4 @@
-import { useEffect, useRef, useCallback } from "react";
+import { memo, useEffect, useRef, useCallback } from "react";
 import L from "leaflet";
 import {
   SIM_TIME_SCALE,
@@ -173,6 +173,22 @@ function getTeamVehicleSpec(teamName: string, capabilities: string[] = []): {
   vehicleLabel: string;
 } {
   const lowerName = teamName.toLowerCase();
+  if (lowerName.includes("drone") || lowerName.includes("falcon")) {
+    // Detailed Quadcopter Aerial Drone SVG
+    return {
+      vehicleLabel: "Aerial Drone",
+      color: "#06b6d4",
+      svg: `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="white" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8 8l2.5 2.5M16 8l-2.5 2.5M8 16l2.5-2.5M16 16l-2.5-2.5"/><rect x="9.5" y="9.5" width="5" height="5" rx="1.2" fill="rgba(255,255,255,0.28)"/></svg>`,
+    };
+  }
+  if (lowerName.includes("helicopter") || lowerName.includes("garuda")) {
+    // Detailed Rescue Helicopter SVG
+    return {
+      vehicleLabel: "Rescue Helicopter",
+      color: "#d97706",
+      svg: `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="white" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h16M11 6v3"/><path d="M7 10h8a4 4 0 0 1 4 4v1H6a2 2 0 0 1-2-2v-1a2 2 0 0 1 2-2z" fill="rgba(255,255,255,0.22)"/><path d="M19 13h3v-2M5 17h14M8 15v2m8-2v2"/></svg>`,
+    };
+  }
   if (capabilities.includes("boat_rescue") || lowerName.includes("boat") || lowerName.includes("swift-water")) {
     // Detailed Inflatable Rescue Raft / Swift-Water Boat SVG
     return {
@@ -205,7 +221,7 @@ function getTeamVehicleSpec(teamName: string, capabilities: string[] = []): {
   };
 }
 
-export default function MapView({
+function MapView({
   bbox,
   roads,
   incidents,
@@ -1088,3 +1104,5 @@ export default function MapView({
     </div>
   );
 }
+
+export default memo(MapView);

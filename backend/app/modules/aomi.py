@@ -28,10 +28,26 @@ from app.models.domain import (
 from app.modules.coverage import compute_zone_gaps
 from app.modules.dispatch import activate_dispatch, resolve_incidents_and_dispatch
 from app.modules.incidents import KORAMANGALA_LANDMARKS
-from app.modules.simulation import apply_road_disruptions, shortest_path_between
+from app.modules.simulation import (
+    apply_road_disruptions,
+    shortest_path_between,
+    shortest_path_for_team,
+    straight_line_air_route,
+)
 from app.state import ScenarioState
 
 logger = logging.getLogger(__name__)
+
+PROJECT_KNOWLEDGE = (
+    "**THE LAST MILE** is an AI-assisted urban flood emergency response & dispatch platform for **Koramangala & Ejipura, Bengaluru**:\n"
+    "- **Real OSM Road Graph:** Uses OpenStreetMap road segments with realistic flood speeds (`trunk` 14 km/h down to `living_street` 6 km/h), 480s dispatch mobilization overhead, and 18s junction delays.\n"
+    "- **AI Incident Intake (FR-02/FR-03):** Extracts urgency, need type, capability, and landmarks from raw citizen messages using Gemini (with local fallback); ambiguous locations stay `UNVERIFIED` until pinned by an operator.\n"
+    "- **Road Disruption Simulator:** Supports marking roads **Blocked** or **Degraded (3× travel time)** and simulates reachability/detours from teams' live positions.\n"
+    "- **Coverage Gap Detector (FR-04):** Scores all 6 Koramangala & Ejipura zones using coverage deficit (35%), road accessibility (30%), reporting uncertainty (20%), and nearby team capacity (15%).\n"
+    "- **OR-Tools MILP Allocation (FR-05):** Optimally assigns rescue units (`Alpha` & `Charlie` Rafts, `Bravo` Ambulance, `Delta` Rescue Truck, `Echo` Rapid Assessment) vs a nearest-eligible baseline.\n"
+    "- **Aerial High-Priority Units:** `Falcon Aerial Drone` (60 km/h) and `Garuda Rescue Helicopter` (110 km/h) fly straight-line paths bypassing road closures, under AOMI's strict control—only deployed if roads are completely blocked, all ground teams are busy, or AOMI grants permission.\n"
+    "- **3D Sector Scanner & AOMI:** Interactive 3D spatial radar (with red triangles for unavailable shelters) and **AOMI**, your agentic operations copilot."
+)
 
 
 class AomiChatMessage(BaseModel):
@@ -43,6 +59,7 @@ class AomiChatRequest(BaseModel):
     message: str = Field(..., min_length=1, max_length=2000)
     history: list[AomiChatMessage] = Field(default_factory=list)
     force: bool = False  # True when operator explicitly overrides AOMI's critique
+    team_positions: dict[str, Coordinates] | None = None
 
 
 @dataclass
@@ -53,6 +70,9 @@ class _TurnSideEffects:
     suggested_alternative: dict[str, Any] | None = None
     map_focus: dict[str, Any] | None = None
     map_route: dict[str, Any] | None = None
+    dispatch_action: dict[str, Any] | None = None
+    resolve_action: dict[str, Any] | None = None
+    return_to_base_action: dict[str, Any] | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -124,6 +144,11 @@ def _match_team_id(text: str, state: ScenarioState) -> str:
         short = t.name.split(" ")[0].lower()
         if t.id.lower() in lower or short in lower or t.name.lower() in lower:
             return t.id
+        if t.is_aerial:
+            if "drone" in t.name.lower() and "drone" in lower:
+                return t.id
+            if "helicopter" in t.name.lower() and any(k in lower for k in ["helicopter", "heli", "chopper"]):
+                return t.id
     return ""
 
 
@@ -159,6 +184,8 @@ def _find_best_team_for_incident(inc: Any, state: ScenarioState) -> Any | None:
     best_team = None
     best_time = float("inf")
     for t in state.teams.values():
+        if t.is_aerial and not t.aomi_authorized:
+            continue
         if t.availability != "available" or inc.required_capability not in t.capabilities:
             continue
         res = shortest_path_between(active_dg, state.network, t.coordinates, inc.coordinates)
@@ -191,7 +218,6 @@ def _build_context_snapshot(state: ScenarioState) -> dict[str, Any]:
                 "status": i.status.value,
                 "verification": i.verification.value,
                 "location": i.location_hint,
-                "assigned_team_ids": i.assigned_team_ids,
             }
             for i in state.incidents.values()
         ],
@@ -262,7 +288,6 @@ def _tool_list_incidents(
                 "status": inc.status.value,
                 "verification": inc.verification.value,
                 "location_hint": inc.location_hint,
-                "assigned_team_ids": inc.assigned_team_ids,
             }
         )
     return {"count": len(items), "incidents": items}
@@ -340,7 +365,12 @@ def _tool_find_optimal_route(
             "error": "Could not resolve both origin and destination to known locations in Koramangala & Ejipura.",
         }
     active_dg = state.network.active_digraph()
-    res = shortest_path_between(active_dg, state.network, orig_coords, dest_coords)
+    orig_tid = _match_team_id(origin, state)
+    orig_team = state.teams.get(orig_tid) if orig_tid else None
+    if orig_team and orig_team.is_aerial:
+        res = straight_line_air_route(orig_coords, dest_coords, orig_team.air_speed_kmh or 60.0)
+    else:
+        res = shortest_path_between(active_dg, state.network, orig_coords, dest_coords)
     if res is None:
         return {
             "ok": False,
@@ -464,6 +494,8 @@ def _tool_dispatch_team(
     team_query: str,
     target_incident_query: str = "",
     force: bool = False,
+    dispatch_now: bool = False,
+    team_positions: dict[str, Coordinates] | None = None,
 ) -> dict[str, Any]:
     assert state.network is not None
     fx.intent = "assign_team"
@@ -561,7 +593,18 @@ def _tool_dispatch_team(
         return {"ok": False, "blocked_by_critique": True, "critique": fx.critique}
 
     active_dg = state.network.active_digraph()
-    res = shortest_path_between(active_dg, state.network, team.coordinates, inc.coordinates)
+    origin_coords = (team_positions or {}).get(team.id) or team.coordinates
+    if team.is_aerial:
+        # AOMI explicitly authorizes aerial deployment and uses straight-line flight path
+        team.aomi_authorized = True
+        res = shortest_path_for_team(
+            active_dg,
+            state.network,
+            team.model_copy(update={"coordinates": origin_coords}),
+            inc.coordinates,
+        )
+    else:
+        res = shortest_path_between(active_dg, state.network, origin_coords, inc.coordinates)
     if res is None:
         return {
             "ok": False,
@@ -582,8 +625,20 @@ def _tool_dispatch_team(
         "distance_m": dist_m,
         "path_coords": path_coords,
     }
+    if dispatch_now:
+        fx.dispatch_action = {
+            "team_id": team.id,
+            "team_name": team.name,
+            "incident_id": inc.id,
+            "incident_label": f"{inc.id.upper()} · {inc.location_hint}",
+            "path_coords": path_coords,
+            "travel_time_sec": t_sec,
+            "busy_wait_sec": team.busy_remaining_sec if team.availability == "busy" else 0.0,
+            "buffer_sec": team.buffer_sec if team.availability == "busy" else 0.0,
+        }
     return {
         "ok": True,
+        "mode": "dispatched" if dispatch_now else "assigned_awaiting_dispatch",
         "team_name": team.name,
         "incident_id": inc.id.upper(),
         "location": inc.location_hint,
@@ -607,10 +662,18 @@ def _tool_resolve_incident(
         incident_ids=[inc_id],
     )
     fx.state_changed = True
+    fx.resolve_action = {
+        "resolved_incident_ids": result["resolved_incident_ids"],
+        "reassigned": result.get("reassigned", []),
+        "returning_to_base": result.get("returning_to_base", []),
+        "incidents": result.get("incidents", []),
+        "teams": result.get("teams", []),
+    }
     return {
         "ok": True,
         "resolved_ids": result.get("resolved_incident_ids", [inc_id]),
-        "team_updates": result.get("reassigned_teams", []),
+        "reassigned": result.get("reassigned", []),
+        "returning_to_base": result.get("returning_to_base", []),
     }
 
 
@@ -626,8 +689,87 @@ def _tool_set_team_availability(
     if avail not in ("available", "busy"):
         return {"ok": False, "error": "Availability must be 'available' or 'busy'."}
     team.availability = avail  # type: ignore[assignment]
+    if avail == "available":
+        team.busy_remaining_sec = 0.0
+        team.buffer_sec = 0.0
     fx.state_changed = True
     return {"ok": True, "team_name": team.name, "availability": team.availability.upper()}
+
+
+def _tool_return_to_base(
+    state: ScenarioState,
+    fx: _TurnSideEffects,
+    team_query: str,
+    team_positions: dict[str, Coordinates] | None = None,
+) -> dict[str, Any]:
+    assert state.network is not None
+    fx.intent = "return_to_base"
+    tid = _match_team_id(team_query, state)
+    team = state.teams.get(tid)
+    if not team:
+        return {"ok": False, "error": f"Could not identify team '{team_query}'."}
+
+    base_coords = team.base_coordinates or team.coordinates
+    origin_coords = (team_positions or {}).get(team.id) or team.coordinates
+    active_dg = state.network.active_digraph()
+
+    res = shortest_path_for_team(
+        active_dg,
+        state.network,
+        team.model_copy(update={"coordinates": origin_coords}),
+        base_coords,
+    )
+    if res is not None:
+        t_sec, dist_m, path_coords, _ = res
+    else:
+        t_sec, dist_m = 60.0, 0.0
+        path_coords = [[origin_coords.lat, origin_coords.lon], [base_coords.lat, base_coords.lon]]
+
+    if len(path_coords) < 2:
+        path_coords = [[origin_coords.lat, origin_coords.lon], [base_coords.lat, base_coords.lon]]
+
+    # Release any assigned open incidents back to OPEN if no other team holds them
+    for iid in list(team.assigned_incident_ids):
+        inc = state.incidents.get(iid)
+        if inc and inc.status == IncidentStatus.ASSIGNED:
+            other_holding = any(
+                other.id != team.id and iid in other.assigned_incident_ids
+                for other in state.teams.values()
+            )
+            if not other_holding:
+                inc.status = IncidentStatus.OPEN
+
+    team.assigned_incident_ids = []
+    team.availability = "available"
+    team.busy_remaining_sec = 0.0
+    team.buffer_sec = 0.0
+    if team.is_aerial:
+        team.aomi_authorized = False
+    team.coordinates = base_coords.model_copy()
+
+    fx.state_changed = True
+    fx.map_route = {
+        "origin_label": team.name,
+        "destination_label": f"{team.name} Base",
+        "travel_time_sec": max(t_sec, 60.0),
+        "distance_m": dist_m,
+        "path_coords": path_coords,
+    }
+    fx.return_to_base_action = {
+        "team_id": team.id,
+        "team_name": team.name,
+        "travel_time_sec": max(t_sec, 60.0),
+        "distance_m": dist_m,
+        "path_coords": path_coords,
+        "is_aerial": team.is_aerial,
+    }
+    return {
+        "ok": True,
+        "team_name": team.name,
+        "mode": "straight_line_flight" if team.is_aerial else "osm_road_route",
+        "eta_sec": round(max(t_sec, 60.0)),
+        "distance_m": round(dist_m),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -750,12 +892,18 @@ def _run_gemini_agentic_loop(
         ),
         types.FunctionDeclaration(
             name="dispatch_team",
-            description="Dispatch or assign a rescue team to an incident. If target_incident_query is omitted, dispatches to the team's already-assigned incident or returns verified open incidents so you can ask the operator.",
+            description=(
+                "Assign or dispatch a rescue team to an incident. "
+                "Set dispatch_now=false when the operator says 'assign' (plans assignment on map; vehicle moves only when Dispatch button is clicked). "
+                "Set dispatch_now=true when the operator says 'dispatch', 'send', or 'deploy' (immediately moves the vehicle to the incident). "
+                "If target_incident_query is omitted, uses the team's already-assigned incident or returns verified open incidents so you can ask."
+            ),
             parameters=types.Schema(
                 type=types.Type.OBJECT,
                 properties={
                     "team_query": types.Schema(type=types.Type.STRING, description="Team name or ID e.g. 'Alpha', 'Bravo', 'Delta', 'team-1'"),
                     "target_incident_query": types.Schema(type=types.Type.STRING, description="Optional target incident ID e.g. 'INC-101'"),
+                    "dispatch_now": types.Schema(type=types.Type.BOOLEAN, description="True to immediately dispatch/move the team; False to only assign until Dispatch is clicked."),
                 },
                 required=["team_query"],
             ),
@@ -769,6 +917,17 @@ def _run_gemini_agentic_loop(
                     "incident_query": types.Schema(type=types.Type.STRING, description="Incident ID e.g. 'INC-101'")
                 },
                 required=["incident_query"],
+            ),
+        ),
+        types.FunctionDeclaration(
+            name="return_team_to_base",
+            description="Recall or send a rescue team (ground or aerial Drone/Helicopter) back to its base. Ground teams follow roads; Falcon Drone and Garuda Helicopter fly straight-line back to base.",
+            parameters=types.Schema(
+                type=types.Type.OBJECT,
+                properties={
+                    "team_query": types.Schema(type=types.Type.STRING, description="Team name or ID e.g. 'Alpha', 'Garuda', 'Falcon', 'team-7'")
+                },
+                required=["team_query"],
             ),
         ),
         types.FunctionDeclaration(
@@ -826,9 +985,15 @@ def _run_gemini_agentic_loop(
                 str(args.get("team_query", "")),
                 str(args.get("target_incident_query", "")),
                 force=req.force,
+                dispatch_now=bool(args.get("dispatch_now", False)),
+                team_positions=req.team_positions,
             )
         if name == "resolve_incident":
             return _tool_resolve_incident(state, fx, str(args.get("incident_query", "")))
+        if name == "return_team_to_base":
+            return _tool_return_to_base(
+                state, fx, str(args.get("team_query", "")), team_positions=req.team_positions
+            )
         if name == "set_team_availability":
             return _tool_set_team_availability(
                 state,
@@ -838,18 +1003,22 @@ def _run_gemini_agentic_loop(
             )
         return {"ok": False, "error": f"Unknown tool '{name}'."}
 
+    snapshot_json = json.dumps(_build_context_snapshot(state))
     system_instruction = (
         "You are AOMI (Advanced Operational Management Intelligence), an intelligent, conversational AI copilot "
         "for urban flood emergency management in Koramangala & Ejipura, Bengaluru.\n\n"
+        f"PROJECT KNOWLEDGE:\n{PROJECT_KNOWLEDGE}\n\n"
+        f"LIVE STATE SNAPSHOT:\n{snapshot_json}\n\n"
         "RULES:\n"
-        "1. Always use your tools to inspect live state or execute actions. Never invent road names, ETAs, coordinates, or entity IDs.\n"
-        "2. Be natural, flexible, clear, and concise. Format key names/IDs with **bold** and use short bullet points when listing items.\n"
-        "3. If the operator asks you to do something you CANNOT do with your tools (e.g., call 112/911, send SMS/emails, deploy helicopters/drones, "
-        "delete incidents, modify weather, or control external systems), clearly and honestly state that you do NOT have the capability/tool to do that, "
-        "and mention what you can do instead. Never execute an unrelated tool.\n"
-        "4. If the operator asks to dispatch a team without specifying a target incident and the tool returns `needs_clarification`, "
-        "ask the operator clearly which incident to dispatch that team to (listing the verified open options).\n"
-        "5. If a tool returns `blocked_by_critique`, explain the operational risk and recommendation clearly so the operator can choose the alternative or override."
+        "1. Answer questions about how THE LAST MILE works, its features, OR-Tools optimization, Echo's busy policy, or the Drone/Helicopter aerial units using PROJECT KNOWLEDGE.\n"
+        "2. For read-only questions about current roads, incidents, teams, or shelters, answer directly from the LIVE STATE SNAPSHOT above in 1 fast turn.\n"
+        "3. For actions (marking locations, finding routes, updating roads, toggling shelters, assigning/dispatching teams, resolving incidents), call the appropriate tool. Never invent ETAs or coordinates.\n"
+        "4. Distinguish ASSIGN vs DISPATCH: if the operator says 'assign Alpha to INC-101', call `dispatch_team(..., dispatch_now=false)` (assigns without moving until Dispatch is clicked). If they say 'dispatch Alpha' / 'send Alpha' / 'deploy Alpha', call `dispatch_team(..., dispatch_now=true)`.\n"
+        "5. Aerial units (`Falcon Aerial Drone` and `Garuda Rescue Helicopter`) fly straight-line paths bypassing road closures and are under your strict control—only deploy them when roads are blocked, all ground teams are busy, or the operator asks AOMI to authorize/dispatch them.\n"
+        "6. Be natural, flexible, clear, and concise. Format key names/IDs with **bold** and use short bullet points when listing items.\n"
+        "7. If the operator asks you to do something you CANNOT do with your tools (e.g., call 112/911, send SMS/emails, delete incidents, modify weather), clearly and honestly state that you do NOT have the capability/tool to do that.\n"
+        "8. If `dispatch_team` returns `needs_clarification`, ask the operator clearly which incident to dispatch that team to.\n"
+        "9. If a tool returns `blocked_by_critique`, explain the operational risk and recommendation clearly so the operator can choose the alternative or override."
     )
 
     contents: list[types.Content] = []
@@ -861,15 +1030,19 @@ def _run_gemini_agentic_loop(
     for model_name in dict.fromkeys([settings.gemini_model, "gemini-2.5-flash"]):
         try:
             convo = list(contents)
+            gen_config_kwargs: dict[str, Any] = {
+                "system_instruction": system_instruction,
+                "tools": [types.Tool(function_declarations=tool_decls)],
+                "temperature": 0.35,
+            }
+            if hasattr(types, "ThinkingConfig"):
+                gen_config_kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=0)
+
             for _ in range(4):
                 resp = client.models.generate_content(
                     model=model_name,
                     contents=convo,
-                    config=types.GenerateContentConfig(
-                        system_instruction=system_instruction,
-                        tools=[types.Tool(function_declarations=tool_decls)],
-                        temperature=0.35,
-                    ),
+                    config=types.GenerateContentConfig(**gen_config_kwargs),
                 )
                 if not resp.candidates:
                     break
@@ -924,9 +1097,6 @@ def _run_local_fallback(
             "phone ",
             "send sms",
             "send email",
-            "helicopter",
-            "airlift",
-            "drone",
             "delete incident",
             "weather forecast",
             "play music",
@@ -962,9 +1132,29 @@ def _run_local_fallback(
             return res["error"]
         return f"Marked **{matched_inc.upper()}** as **`RESOLVED`** and updated fleet assignments."
 
+    # 2b. Recall / return team to base (must run BEFORE dispatch/send!)
+    if any(k in lower for k in ["back to base", "return to base", "to base", "recall"]) and matched_team:
+        res = _tool_return_to_base(state, fx, matched_team, team_positions=req.team_positions)
+        if not res["ok"]:
+            return res["error"]
+        mode_note = "flying straight-line" if res["mode"] == "straight_line_flight" else "via open OSM roads"
+        return (
+            f"Recalled **{res['team_name']}** back to base ({mode_note}).\n"
+            f"- **Modelled ETA:** `{res['eta_sec']}s` ({res['distance_m']} m)"
+        )
+
     # 3. Dispatch / assign team (with or without target incident)
     if any(k in lower for k in ["assign", "dispatch", "send", "deploy"]) and matched_team:
-        res = _tool_dispatch_team(state, fx, matched_team, matched_inc, force=req.force)
+        dispatch_now = any(k in lower for k in ["dispatch", "send", "deploy"])
+        res = _tool_dispatch_team(
+            state,
+            fx,
+            matched_team,
+            matched_inc,
+            force=req.force,
+            dispatch_now=dispatch_now,
+            team_positions=req.team_positions,
+        )
         if res.get("needs_clarification"):
             opts = "\n".join(
                 f"- **{o['id']}** ({o['urgency'].upper()}) — {o['location']} (needs `{o['required_capability']}`)"
@@ -976,9 +1166,11 @@ def _run_local_fallback(
             return f"**Decision Critique ({c['title']}):** {c['reason']}\n**Recommendation:** {c['recommendation']}"
         if not res["ok"]:
             return res["error"]
+        verb = "Dispatched" if dispatch_now else "Assigned"
+        note = "" if dispatch_now else "\n- Click **Dispatch** (or tell me to dispatch) to move the unit."
         return (
-            f"Dispatched **{res['team_name']}** to **{res['incident_id']}** (*{res['location']}*).\n"
-            f"- **Modelled ETA:** `{res['eta_sec']}s` ({res['distance_m']} m)"
+            f"{verb} **{res['team_name']}** to **{res['incident_id']}** (*{res['location']}*).\n"
+            f"- **Modelled ETA:** `{res['eta_sec']}s` ({res['distance_m']} m){note}"
         )
 
     # 4. Road disruption
@@ -1055,7 +1247,24 @@ def _run_local_fallback(
             lines.append(f"- **{s['name']}** (`{s['id']}`): **{s['availability'].upper()}** · Occupancy `{s['occupancy']}/{s['capacity']}` ({pct}%)")
         return "\n".join(lines)
 
-    if any(k in lower for k in ["team", "fleet", "alpha", "bravo", "charlie", "delta", "echo"]):
+    if any(
+        k in lower
+        for k in [
+            "explain the project",
+            "about this project",
+            "how does this work",
+            "what is the last mile",
+            "how does aomi",
+            "how do drone",
+            "how do helicopter",
+            "architecture",
+            "features",
+        ]
+    ):
+        fx.intent = "project_info"
+        return PROJECT_KNOWLEDGE
+
+    if any(k in lower for k in ["team", "fleet", "alpha", "bravo", "charlie", "delta", "echo", "drone", "helicopter", "falcon", "garuda"]):
         res = _tool_list_teams(state, fx)
         lines = [f"**Rescue Fleet Status ({len(res['teams'])} units):**"]
         for t in res["teams"]:
@@ -1113,4 +1322,7 @@ def process_aomi_chat(req: AomiChatRequest, state: ScenarioState) -> dict[str, A
         "suggested_alternative": fx.suggested_alternative,
         "map_focus": fx.map_focus,
         "map_route": fx.map_route,
+        "dispatch_action": fx.dispatch_action,
+        "resolve_action": fx.resolve_action,
+        "return_to_base_action": fx.return_to_base_action,
     }

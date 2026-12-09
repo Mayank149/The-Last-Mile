@@ -12,7 +12,7 @@ except ImportError:
 from app.config import ENGAGED_ADVANTAGE_THRESHOLD_SEC, ENGAGED_TEAM_BUFFER_SEC
 from app.models.domain import Incident, IncidentStatus, RescueTeam, UrgencyLevel, VerificationStatus
 from app.modules.geospatial import RoadNetwork
-from app.modules.simulation import shortest_path_between
+from app.modules.simulation import shortest_path_between, shortest_path_for_team
 
 HUMAN_REVIEW_NOTE = (
     "Recommendations require human coordinator approval; no autonomous dispatch is performed."
@@ -51,6 +51,9 @@ def run_allocation(
     """Compute OR-Tools constrained team-to-incident allocation and compare with greedy baseline."""
     active_dg = network.active_digraph()
     eligible_teams = [t for t in teams if t.availability != "offline"]
+    ground_teams = [t for t in eligible_teams if not t.is_aerial]
+    aerial_teams = [t for t in eligible_teams if t.is_aerial]
+    all_ground_busy = all(gt.availability != "available" for gt in ground_teams)
 
     # Precompute reachable travel costs for eligible (team, incident) pairs
     travel_matrix: dict[tuple[str, str], TravelOption] = {}
@@ -66,9 +69,9 @@ def run_allocation(
             )
             continue
 
-        capable_teams = [t for t in eligible_teams if inc.required_capability in t.capabilities]
-        any_reachable = False
-        for team in capable_teams:
+        capable_ground = [t for t in ground_teams if inc.required_capability in t.capabilities]
+        any_ground_reachable = False
+        for team in capable_ground:
             if team.capacity < inc.estimated_demand:
                 continue
             res = shortest_path_between(active_dg, network, team.coordinates, inc.coordinates)
@@ -90,11 +93,11 @@ def run_allocation(
                     is_engaged=is_engaged,
                     is_alternate_fallback=False,
                 )
-                any_reachable = True
+                any_ground_reachable = True
 
-        # Emergency AI fallback: if CRITICAL/HIGH and no capable team is available/reachable, allow alternate team
-        if not any_reachable and inc.urgency in (UrgencyLevel.CRITICAL, UrgencyLevel.HIGH):
-            for team in eligible_teams:
+        # Emergency AI fallback: if CRITICAL/HIGH and no capable ground team is available/reachable, allow alternate ground team
+        if not any_ground_reachable and inc.urgency in (UrgencyLevel.CRITICAL, UrgencyLevel.HIGH):
+            for team in ground_teams:
                 if team.capacity < inc.estimated_demand:
                     continue
                 res = shortest_path_between(active_dg, network, team.coordinates, inc.coordinates)
@@ -119,9 +122,41 @@ def run_allocation(
                         is_engaged=is_engaged,
                         is_alternate_fallback=True,
                     )
-                    any_reachable = True
+                    any_ground_reachable = True
 
-        if not any_reachable:
+        # High-priority Aerial Units (Drone / Helicopter):
+        # Deployed ONLY when ground roads are completely blocked, all ground teams are busy, or AOMI authorized.
+        any_aerial_reachable = False
+        for team in aerial_teams:
+            if team.capacity < inc.estimated_demand:
+                continue
+            aerial_allowed = team.aomi_authorized or (not any_ground_reachable) or all_ground_busy
+            if not aerial_allowed:
+                continue
+            capable_match = inc.required_capability in team.capabilities
+            if not capable_match and any_ground_reachable and not team.aomi_authorized:
+                continue
+            res = shortest_path_for_team(active_dg, network, team, inc.coordinates)
+            if res is not None:
+                route_time_sec, dist_m, path_coords, _ = res
+                is_engaged, wait_sec, buf_sec = _team_timing_overhead(team)
+                total_eta_sec = round(wait_sec + buf_sec + route_time_sec, 2)
+                aerial_priority_bias = 0.0 if (team.aomi_authorized or not any_ground_reachable) else 1800.0
+                solver_cost_sec = round(total_eta_sec + aerial_priority_bias, 2)
+                travel_matrix[(team.id, inc.id)] = TravelOption(
+                    total_eta_sec=total_eta_sec,
+                    solver_cost_sec=solver_cost_sec,
+                    route_travel_time_sec=route_time_sec,
+                    busy_wait_sec=wait_sec,
+                    buffer_sec=buf_sec,
+                    distance_m=dist_m,
+                    path_coords=path_coords,
+                    is_engaged=is_engaged,
+                    is_alternate_fallback=not capable_match,
+                )
+                any_aerial_reachable = True
+
+        if not any_ground_reachable and not any_aerial_reachable:
             ineligible_reasons[inc.id] = (
                 f"No active team supports '{inc.required_capability}' or incident is unreachable on open roads."
             )

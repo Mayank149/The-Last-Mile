@@ -23,7 +23,7 @@ def test_scenario_endpoint_has_bounded_data_and_disclaimer() -> None:
     assert "OpenStreetMap" in meta["attribution"]
     assert meta["node_count"] > 50
     assert meta["edge_count"] > 100
-    assert len(data["teams"]) == 5
+    assert len(data["teams"]) == 7
     assert len(data["shelters"]) == 4
     assert len(data["incidents"]) == 6
     assert len(data["zones"]) == 6

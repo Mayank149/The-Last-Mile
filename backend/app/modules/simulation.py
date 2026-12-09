@@ -15,7 +15,7 @@ from app.models.domain import (
     RouteComparison,
     SimulationResult,
 )
-from app.modules.geospatial import RoadNetwork
+from app.modules.geospatial import RoadNetwork, haversine_m
 
 
 def apply_road_disruptions(
@@ -122,6 +122,43 @@ def shortest_path_between(
     return round(total_time, 2), round(total_dist, 2), path_coords, used_edge_ids
 
 
+def straight_line_air_route(
+    origin: Coordinates,
+    destination: Coordinates,
+    speed_kmh: float = 40.0,
+) -> tuple[float, float, list[list[float]], list[str]]:
+    """Compute straight-line aerial flight route & ETA (bypasses road closures)."""
+    dist_m = haversine_m(origin.lat, origin.lon, destination.lat, destination.lon)
+    speed_mps = max(speed_kmh, 25.0) / 3.6
+    # 150s takeoff/landing prep + direct flight time for smooth, realistic playback
+    flight_time_sec = (dist_m / speed_mps) + 150.0 if dist_m > 5.0 else 0.0
+    steps = 12
+    path_coords = [
+        [
+            round(origin.lat + (destination.lat - origin.lat) * (i / steps), 6),
+            round(origin.lon + (destination.lon - origin.lon) * (i / steps), 6),
+        ]
+        for i in range(steps + 1)
+    ]
+    return round(flight_time_sec, 2), round(dist_m, 2), path_coords, []
+
+
+def shortest_path_for_team(
+    dg: nx.DiGraph,
+    network: RoadNetwork,
+    team: RescueTeam,
+    destination: Coordinates,
+) -> tuple[float, float, list[list[float]], list[str]] | None:
+    """Compute straight-line flight for aerial units or shortest OSM road path for ground units."""
+    if team.is_aerial:
+        return straight_line_air_route(
+            team.coordinates,
+            destination,
+            team.air_speed_kmh or 60.0,
+        )
+    return shortest_path_between(dg, network, team.coordinates, destination)
+
+
 def run_simulation(
     network: RoadNetwork,
     teams: list[RescueTeam],
@@ -134,7 +171,11 @@ def run_simulation(
     baseline_dg = build_baseline_digraph(network)
     active_dg = network.active_digraph()
 
-    target_teams = [t for t in teams if (team_id is None or t.id == team_id)]
+    target_teams = [
+        t
+        for t in teams
+        if (team_id is not None or not t.is_aerial) and (team_id is None or t.id == team_id)
+    ]
     target_incidents = [
         inc
         for inc in incidents

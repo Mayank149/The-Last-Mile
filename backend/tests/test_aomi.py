@@ -11,7 +11,6 @@ sys.path.insert(0, str(BACKEND_DIR))
 from app.main import aomi_chat, reset_scenario  # noqa: E402
 from app.modules.aomi import AomiChatRequest  # noqa: E402
 
-
 def test_aomi_marks_location_and_finds_optimal_route() -> None:
     reset_scenario()
     mark_res = aomi_chat(AomiChatRequest(message="where is Sony World Junction on the map"))
@@ -61,3 +60,46 @@ def test_aomi_dispatch_asks_target_when_unset_and_declines_unsupported() -> None
     unsup = aomi_chat(AomiChatRequest(message="order a pizza for the team"))
     assert unsup["state_changed"] is False
     assert any(w in unsup["reply"].lower() for w in ["cannot", "can't", "don't have", "do not have", "capability", "unable"])
+
+
+def test_aomi_aerial_units_and_project_knowledge() -> None:
+    reset_scenario()
+    from app.main import run_resource_allocation
+
+    # Normal allocation should NOT dispatch aerial units while ground teams cover incidents
+    alloc = run_resource_allocation()
+    assigned_ids = {a["team_id"] for a in alloc["optimised"]["assignments"]}
+    assert "team-6" not in assigned_ids
+    assert "team-7" not in assigned_ids
+
+    # AOMI can authorize and dispatch Garuda Rescue Helicopter on a smooth straight-line flight path
+    heli_res = aomi_chat(AomiChatRequest(message="dispatch helicopter to INC-101"))
+    assert heli_res["state_changed"] is True
+    assert heli_res["dispatch_action"] is not None
+    assert heli_res["dispatch_action"]["team_id"] == "team-7"
+    assert len(heli_res["dispatch_action"]["path_coords"]) == 13
+    assert heli_res["dispatch_action"]["travel_time_sec"] > 0
+
+    # AOMI can recall Garuda back to base in a straight line and reset its authorization
+    rtb_heli = aomi_chat(AomiChatRequest(message="send Garuda back to base"))
+    assert rtb_heli["state_changed"] is True
+    assert rtb_heli["return_to_base_action"] is not None
+    assert rtb_heli["return_to_base_action"]["is_aerial"] is True
+    assert len(rtb_heli["return_to_base_action"]["path_coords"]) == 13
+
+    # After recall, normal allocation should NOT automatically dispatch Garuda again
+    alloc_after = run_resource_allocation()
+    assigned_after = {a["team_id"] for a in alloc_after["optimised"]["assignments"]}
+    assert "team-7" not in assigned_after
+
+    # AOMI can also recall a ground team back to base via OSM roads
+    aomi_chat(AomiChatRequest(message="dispatch Alpha to INC-101"))
+    rtb_alpha = aomi_chat(AomiChatRequest(message="send Alpha back to base"))
+    assert rtb_alpha["state_changed"] is True
+    assert rtb_alpha["return_to_base_action"] is not None
+    assert rtb_alpha["return_to_base_action"]["is_aerial"] is False
+
+    # AOMI can explain the project
+    info_res = aomi_chat(AomiChatRequest(message="explain the project"))
+    assert "LAST MILE" in info_res["reply"].upper()
+    assert "OR-TOOLS" in info_res["reply"].upper()

@@ -56,13 +56,15 @@ export function applyRoadDisruption(
 
 export function runSimulation(
   teamId?: string,
-  incidentId?: string
+  incidentId?: string,
+  teamPositions?: Record<string, Coordinates>
 ): Promise<SimulationResult> {
   return requestJson<SimulationResult>("/simulation/run", {
     method: "POST",
     body: JSON.stringify({
       team_id: teamId ?? null,
       incident_id: incidentId ?? null,
+      team_positions: teamPositions ?? null,
     }),
   });
 }
@@ -128,9 +130,12 @@ export function fetchCoverageGaps(): Promise<CoverageGapsResponse> {
   return requestJson<CoverageGapsResponse>("/coverage/gaps");
 }
 
-export function runAllocation(): Promise<AllocationResponse> {
+export function runAllocation(
+  teamPositions?: Record<string, Coordinates>
+): Promise<AllocationResponse> {
   return requestJson<AllocationResponse>("/allocation/run", {
     method: "POST",
+    body: JSON.stringify({ team_positions: teamPositions ?? null }),
   });
 }
 
@@ -157,11 +162,12 @@ export function setTeamAvailability(
 export function sendAomiMessage(
   message: string,
   history: { role: "user" | "assistant"; content: string }[] = [],
-  force = false
+  force = false,
+  teamPositions?: Record<string, Coordinates>
 ): Promise<AomiChatResponse> {
   return requestJson<AomiChatResponse>("/aomi/chat", {
     method: "POST",
-    body: JSON.stringify({ message, history, force }),
+    body: JSON.stringify({ message, history, force, team_positions: teamPositions ?? null }),
   });
 }
 

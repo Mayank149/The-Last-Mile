@@ -49,6 +49,34 @@
       "capacity": 2,
       "capabilities": ["assessment", "medical_aid"],
       "assigned_incident_ids": []
+    },
+    {
+      "id": "team-6",
+      "name": "Falcon Aerial Drone",
+      "coordinates": { "lat": 12.9365, "lon": 77.6245 },
+      "availability": "available",
+      "busy_remaining_sec": 0,
+      "buffer_sec": 0,
+      "capacity": 2,
+      "capabilities": ["assessment", "food_water", "medical_aid"],
+      "assigned_incident_ids": [],
+      "is_aerial": true,
+      "aomi_authorized": false,
+      "air_speed_kmh": 35.0
+    },
+    {
+      "id": "team-7",
+      "name": "Garuda Rescue Helicopter",
+      "coordinates": { "lat": 12.9305, "lon": 77.6310 },
+      "availability": "available",
+      "busy_remaining_sec": 0,
+      "buffer_sec": 0,
+      "capacity": 8,
+      "capabilities": ["evacuation", "medical_aid", "boat_rescue", "food_water", "assessment"],
+      "assigned_incident_ids": [],
+      "is_aerial": true,
+      "aomi_authorized": false,
+      "air_speed_kmh": 45.0
     }
   ],
   "shelters": [

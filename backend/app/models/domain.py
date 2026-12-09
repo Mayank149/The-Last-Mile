@@ -90,6 +90,9 @@ class RescueTeam(BaseModel):
     capacity: int = Field(..., ge=1)
     capabilities: list[str] = Field(default_factory=list)
     assigned_incident_ids: list[str] = Field(default_factory=list)
+    is_aerial: bool = False
+    aomi_authorized: bool = False
+    air_speed_kmh: float = 0.0
 
 
 class Shelter(BaseModel):
@@ -168,6 +171,11 @@ class RoadDisruptionRequest(BaseModel):
 class SimulationRunRequest(BaseModel):
     team_id: str | None = None
     incident_id: str | None = None
+    team_positions: dict[str, Coordinates] | None = None
+
+
+class AllocationRunRequest(BaseModel):
+    team_positions: dict[str, Coordinates] | None = None
 
 
 class DispatchAssignmentRef(BaseModel):

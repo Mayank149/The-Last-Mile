@@ -8,6 +8,7 @@ from pydantic import BaseModel
 
 from app.config import settings
 from app.models.domain import (
+    AllocationRunRequest,
     Coordinates,
     DispatchActivateRequest,
     IncidentCreateRequest,
@@ -120,9 +121,16 @@ def update_road_disruptions(req: RoadDisruptionRequest) -> dict:
 def run_route_simulation(req: SimulationRunRequest | None = None) -> dict:
     s = get_state()
     assert s.network is not None
+    team_positions = req.team_positions if req and req.team_positions else {}
+    teams_for_run = [
+        t.model_copy(update={"coordinates": team_positions[t.id]})
+        if t.id in team_positions
+        else t
+        for t in s.teams.values()
+    ]
     result = run_simulation(
         network=s.network,
-        teams=list(s.teams.values()),
+        teams=teams_for_run,
         incidents=list(s.incidents.values()),
         travel_time_note=s.travel_time_note,
         team_id=req.team_id if req else None,
@@ -167,12 +175,19 @@ def get_coverage_gaps() -> dict:
 
 
 @app.post("/api/allocation/run")
-def run_resource_allocation() -> dict:
+def run_resource_allocation(req: AllocationRunRequest | None = None) -> dict:
     s = get_state()
     assert s.network is not None
+    team_positions = req.team_positions if req and req.team_positions else {}
+    teams_for_run = [
+        t.model_copy(update={"coordinates": team_positions[t.id]})
+        if t.id in team_positions
+        else t
+        for t in s.teams.values()
+    ]
     return run_allocation(
         network=s.network,
-        teams=list(s.teams.values()),
+        teams=teams_for_run,
         incidents=list(s.incidents.values()),
     )
 
@@ -233,6 +248,7 @@ def update_team_availability(team_id: str, req: TeamAvailabilityRequest) -> dict
     team.availability = req.availability  # type: ignore[assignment]
     if req.availability == "available":
         team.busy_remaining_sec = 0.0
+        team.buffer_sec = 0.0
     return team.model_dump()
 
 

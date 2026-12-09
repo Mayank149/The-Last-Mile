@@ -62,7 +62,13 @@ interface AomiWorkspaceProps {
   onSelectRoad: (edge: RoadEdge | null) => void;
   onDisruptRoad: (status: RoadStatus) => void;
   onToggleShelterAvailability: (shelterId: string) => void;
-  onStateChangedByAomi: () => Promise<void>;
+  teamPositions?: Record<string, Coordinates>;
+  onStateChangedByAomi: (info: {
+    intent: string;
+    dispatchAction?: AomiChatResponse["dispatch_action"];
+    resolveAction?: AomiChatResponse["resolve_action"];
+    returnToBaseAction?: AomiChatResponse["return_to_base_action"];
+  }) => Promise<void>;
   layers: {
     roads: boolean;
     routes: boolean;
@@ -107,6 +113,41 @@ function renderFormattedLine(line: string): React.ReactNode {
   });
 }
 
+function AomiChatInput({
+  sending,
+  onSend,
+}: {
+  sending: boolean;
+  onSend: (text: string) => void;
+}) {
+  const [input, setInput] = useState("");
+  return (
+    <form
+      className="aomi-input-bar"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const trimmed = input.trim();
+        if (!trimmed || sending) return;
+        setInput("");
+        onSend(trimmed);
+      }}
+    >
+      <input
+        type="text"
+        className="form-input"
+        placeholder="Ask AOMI about roads, routes, incidents, teams, or issue a command..."
+        value={input}
+        onChange={(e) => setInput(e.target.value)}
+        disabled={sending}
+      />
+      <button type="submit" className="btn btn-primary" disabled={sending || !input.trim()}>
+        <Send size={14} />
+        <span>{sending ? "..." : "Send"}</span>
+      </button>
+    </form>
+  );
+}
+
 export default function AomiWorkspace({
   bbox,
   roads,
@@ -123,6 +164,7 @@ export default function AomiWorkspace({
   onSelectRoad,
   onDisruptRoad,
   onToggleShelterAvailability,
+  teamPositions,
   onStateChangedByAomi,
   layers,
   onToggleLayer,
@@ -136,7 +178,6 @@ export default function AomiWorkspace({
         "Hello, I am **AOMI** (Advanced Operational Management Intelligence). I have live visibility into all roads, incidents, rescue teams, shelters, and coverage gaps in Koramangala & Ejipura.\n\nAsk me to locate landmarks, compute optimal paths, block/degrade roads, or assign teams—and I will warn you if a decision looks suboptimal or risky.",
     },
   ]);
-  const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const [focusPin, setFocusPin] = useState<{ lat: number; lon: number; label: string } | null>(null);
   const [aomiRoute, setAomiRoute] = useState<{ pathCoords: [number, number][]; label: string } | null>(
@@ -158,12 +199,11 @@ export default function AomiWorkspace({
       content: force ? `${trimmed} (Override Confirmed)` : trimmed,
     };
     setTurns((prev) => [...prev, userTurn]);
-    if (!force) setInput("");
     setSending(true);
 
     try {
       const history = turns.slice(-6).map((t) => ({ role: t.role, content: t.content }));
-      const res = await sendAomiMessage(trimmed, history, force);
+      const res = await sendAomiMessage(trimmed, history, force, teamPositions);
 
       if (res.map_focus) {
         setFocusPin(res.map_focus);
@@ -174,8 +214,13 @@ export default function AomiWorkspace({
           label: `${res.map_route.origin_label} → ${res.map_route.destination_label}`,
         });
       }
-      if (res.state_changed) {
-        await onStateChangedByAomi();
+      if (res.state_changed || res.dispatch_action || res.resolve_action || res.return_to_base_action) {
+        void onStateChangedByAomi({
+          intent: res.intent,
+          dispatchAction: res.dispatch_action,
+          resolveAction: res.resolve_action,
+          returnToBaseAction: res.return_to_base_action,
+        });
       }
 
       const botTurn: AomiTurn = {
@@ -335,26 +380,7 @@ export default function AomiWorkspace({
             <div ref={chatEndRef} />
           </div>
 
-          <form
-            className="aomi-input-bar"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void handleSend(input);
-            }}
-          >
-            <input
-              type="text"
-              className="form-input"
-              placeholder="Ask AOMI about roads, routes, incidents, teams, or issue a command..."
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              disabled={sending}
-            />
-            <button type="submit" className="btn btn-primary" disabled={sending || !input.trim()}>
-              <Send size={14} />
-              <span>{sending ? "..." : "Send"}</span>
-            </button>
-          </form>
+          <AomiChatInput sending={sending} onSend={(text) => void handleSend(text)} />
         </div>
 
         {/* Right: Dedicated Map View with Command Cockpit Controls & AOMI Markers */}

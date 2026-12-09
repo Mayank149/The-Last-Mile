@@ -25,6 +25,7 @@ import MapWorkspace from "./components/workspaces/MapWorkspace";
 import OperationsWorkspace from "./components/workspaces/OperationsWorkspace";
 import OverviewWorkspace from "./components/workspaces/OverviewWorkspace";
 import {
+  SIM_TIME_SCALE,
   assignmentToDispatchLeg,
   computeLegDispatchStates,
   evaluateLegPosition,
@@ -182,6 +183,41 @@ export default function App() {
     }, 1000);
     return () => window.clearInterval(timer);
   }, [dispatchLegs.length, allDispatchedArrived]);
+
+  // Real-time countdown for engaged/busy teams (e.g. Echo) so they automatically become available
+  const hasBusyCountdown = useMemo(
+    () =>
+      Boolean(
+        scenario?.teams.some(
+          (t) => t.availability === "busy" && (t.busy_remaining_sec ?? 0) > 0
+        )
+      ),
+    [scenario?.teams]
+  );
+
+  useEffect(() => {
+    if (!hasBusyCountdown) return;
+    const timer = window.setInterval(() => {
+      setScenario((prev) => {
+        if (!prev) return prev;
+        let changed = false;
+        const nextTeams = prev.teams.map((t) => {
+          if (t.availability === "busy" && (t.busy_remaining_sec ?? 0) > 0) {
+            changed = true;
+            const nextRem = Math.max(0, (t.busy_remaining_sec ?? 0) - SIM_TIME_SCALE);
+            if (nextRem <= 0) {
+              void setTeamAvailability(t.id, "available").catch(() => {});
+              return { ...t, availability: "available" as const, busy_remaining_sec: 0, buffer_sec: 0 };
+            }
+            return { ...t, busy_remaining_sec: nextRem };
+          }
+          return t;
+        });
+        return changed ? { ...prev, teams: nextTeams } : prev;
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [hasBusyCountdown]);
 
   // ONLY OR-Tools Allocation / Reassignment / Return-to-Base / Shelter-Run dispatches animate teams along roads.
   const animationRoutes: AnimationRoute[] = useMemo(() => {
@@ -562,13 +598,30 @@ export default function App() {
     }
   }
 
+  function getLiveTeamPositions(): Record<string, Coordinates> {
+    const positions: Record<string, Coordinates> = {};
+    if (!scenario) return positions;
+    const now = Date.now();
+    for (const team of scenario.teams) {
+      const activeLeg = dispatchLegs.find((l) => l.teamId === team.id);
+      if (activeLeg) {
+        const pos = evaluateLegPosition(activeLeg, now);
+        if (pos[0] !== 0 || pos[1] !== 0) {
+          positions[team.id] = { lat: pos[0], lon: pos[1] };
+          continue;
+        }
+      }
+      positions[team.id] = team.coordinates;
+    }
+    return positions;
+  }
+
   async function handleRunSimulation() {
     setBusy(true);
     try {
-      const sim = await runSimulation();
+      const livePositions = getLiveTeamPositions();
+      const sim = await runSimulation(undefined, undefined, livePositions);
       setSimulation(sim);
-      setAllocation(null);
-      setDispatchLegs([]);
       if (sim.routes.length > 0) {
         const delayed = sim.routes.find((r) => r.route_status === "detoured_or_delayed");
         setActiveRoute(delayed ?? null);
@@ -691,7 +744,8 @@ export default function App() {
   async function handleRunAllocation() {
     setBusy(true);
     try {
-      const res = await runAllocation();
+      const livePositions = getLiveTeamPositions();
+      const res = await runAllocation(livePositions);
       const seenTeams = new Set<string>();
       const uniqueAssignments = res.optimised.assignments.filter((a) => {
         if (seenTeams.has(a.team_id)) return false;
@@ -708,7 +762,11 @@ export default function App() {
       const now = Date.now();
       const currentStates = computeLegDispatchStates(dispatchLegs, now);
 
-      // If a team is currently mid-shelter_run, finish the shelter run FIRST and queue the new assignment!
+      // Build updated legs from each team's live current position (never teleporting or resetting active legs)
+      const resolvedIds = new Set(
+        scen.incidents.filter((i) => i.status === "resolved").map((i) => i.id)
+      );
+      const assignedTeamIds = new Set(uniqueAssignments.map((a) => a.team_id));
       const nextLegs: ActiveDispatchLeg[] = uniqueAssignments.map((a) => {
         const activeLeg = dispatchLegs.find((l) => l.teamId === a.team_id);
         const st = activeLeg ? currentStates[`${activeLeg.teamId}::${activeLeg.incidentId}`] : undefined;
@@ -724,8 +782,28 @@ export default function App() {
             },
           };
         }
+        // If team is already en route to or arrived at the same open incident, keep its current leg
+        if (
+          activeLeg &&
+          activeLeg.kind === "incident" &&
+          !resolvedIds.has(activeLeg.incidentId) &&
+          activeLeg.incidentId === a.incident_id
+        ) {
+          return activeLeg;
+        }
         return assignmentToDispatchLeg(a, now);
       });
+
+      // Preserve any active return_to_base, shelter_run, or open incident legs for teams without a new assignment
+      for (const leg of dispatchLegs) {
+        if (!assignedTeamIds.has(leg.teamId)) {
+          if (leg.kind === "incident" && resolvedIds.has(leg.incidentId)) continue;
+          const st = currentStates[`${leg.teamId}::${leg.incidentId}`];
+          if ((st && !st.arrived) || leg.kind === "incident") {
+            nextLegs.push(leg);
+          }
+        }
+      }
 
       setScenario(scen);
       setAllocation(res);
@@ -737,94 +815,98 @@ export default function App() {
     }
   }
 
+  function applyResolveResponse(res: Awaited<ReturnType<typeof resolveIncidents>>) {
+    const now = Date.now();
+    const resolvedSet = new Set(res.resolved_incident_ids);
+
+    setScenario((prev) =>
+      prev
+        ? {
+            ...prev,
+            incidents: res.incidents,
+            teams: res.teams,
+          }
+        : prev
+    );
+
+    const newReassignedLegs: ActiveDispatchLeg[] = res.reassigned.map((r) => ({
+      teamId: r.team_id,
+      teamName: r.team_name,
+      incidentId: r.incident_id,
+      incidentLabel: r.incident_label,
+      kind: "incident",
+      pathCoords: r.path_coords,
+      travelTimeSec: r.travel_time_sec,
+      startedAtMs: now,
+    }));
+
+    const newReturnLegs: ActiveDispatchLeg[] = res.returning_to_base.map((r) => ({
+      teamId: r.team_id,
+      teamName: r.team_name,
+      incidentId: "base",
+      incidentLabel: "Base",
+      kind: "return_to_base",
+      pathCoords: r.path_coords,
+      travelTimeSec: r.travel_time_sec,
+      startedAtMs: now,
+    }));
+
+    const movingTeamIds = new Set([
+      ...newReassignedLegs.map((l) => l.teamId),
+      ...newReturnLegs.map((l) => l.teamId),
+    ]);
+
+    setDispatchLegs((prev) => {
+      const kept = prev.filter(
+        (l) => !resolvedSet.has(l.incidentId) && !movingTeamIds.has(l.teamId)
+      );
+      return [...kept, ...newReassignedLegs, ...newReturnLegs];
+    });
+
+    setAllocation((prev) => {
+      if (!prev) return prev;
+      const remainingAssignments = prev.optimised.assignments.filter(
+        (a) => !resolvedSet.has(a.incident_id)
+      );
+      const addedAssignments = res.reassigned.map((r) => ({
+        incident_id: r.incident_id,
+        incident_label: r.incident_label,
+        priority_score: r.priority_score,
+        urgency: r.urgency,
+        team_id: r.team_id,
+        team_name: r.team_name,
+        travel_time_sec: r.travel_time_sec,
+        distance_m: r.distance_m,
+        path_coords: r.path_coords,
+        rationale: r.rationale,
+      }));
+      const nextAssignments = [...remainingAssignments, ...addedAssignments];
+      const nextUnassigned = prev.optimised.unassigned.filter(
+        (u) =>
+          !resolvedSet.has(u.incident_id) &&
+          !res.reassigned.some((r) => r.incident_id === u.incident_id)
+      );
+      return {
+        ...prev,
+        optimised: {
+          ...prev.optimised,
+          assignments: nextAssignments,
+          unassigned: nextUnassigned,
+          total_assigned: nextAssignments.length,
+          total_unassigned: nextUnassigned.length,
+        },
+      };
+    });
+
+    setDispatchNowMs(now);
+  }
+
   async function handleResolveIncidents(incidentIds: string[]) {
     if (incidentIds.length === 0) return;
     setBusy(true);
     try {
       const res = await resolveIncidents(incidentIds);
-      const now = Date.now();
-      const resolvedSet = new Set(res.resolved_incident_ids);
-
-      setScenario((prev) =>
-        prev
-          ? {
-              ...prev,
-              incidents: res.incidents,
-              teams: res.teams,
-            }
-          : prev
-      );
-
-      const newReassignedLegs: ActiveDispatchLeg[] = res.reassigned.map((r) => ({
-        teamId: r.team_id,
-        teamName: r.team_name,
-        incidentId: r.incident_id,
-        incidentLabel: r.incident_label,
-        kind: "incident",
-        pathCoords: r.path_coords,
-        travelTimeSec: r.travel_time_sec,
-        startedAtMs: now,
-      }));
-
-      const newReturnLegs: ActiveDispatchLeg[] = res.returning_to_base.map((r) => ({
-        teamId: r.team_id,
-        teamName: r.team_name,
-        incidentId: "base",
-        incidentLabel: "Base",
-        kind: "return_to_base",
-        pathCoords: r.path_coords,
-        travelTimeSec: r.travel_time_sec,
-        startedAtMs: now,
-      }));
-
-      const movingTeamIds = new Set([
-        ...newReassignedLegs.map((l) => l.teamId),
-        ...newReturnLegs.map((l) => l.teamId),
-      ]);
-
-      setDispatchLegs((prev) => {
-        const kept = prev.filter(
-          (l) => !resolvedSet.has(l.incidentId) && !movingTeamIds.has(l.teamId)
-        );
-        return [...kept, ...newReassignedLegs, ...newReturnLegs];
-      });
-
-      setAllocation((prev) => {
-        if (!prev) return prev;
-        const remainingAssignments = prev.optimised.assignments.filter(
-          (a) => !resolvedSet.has(a.incident_id)
-        );
-        const addedAssignments = res.reassigned.map((r) => ({
-          incident_id: r.incident_id,
-          incident_label: r.incident_label,
-          priority_score: r.priority_score,
-          urgency: r.urgency,
-          team_id: r.team_id,
-          team_name: r.team_name,
-          travel_time_sec: r.travel_time_sec,
-          distance_m: r.distance_m,
-          path_coords: r.path_coords,
-          rationale: r.rationale,
-        }));
-        const nextAssignments = [...remainingAssignments, ...addedAssignments];
-        const nextUnassigned = prev.optimised.unassigned.filter(
-          (u) =>
-            !resolvedSet.has(u.incident_id) &&
-            !res.reassigned.some((r) => r.incident_id === u.incident_id)
-        );
-        return {
-          ...prev,
-          optimised: {
-            ...prev.optimised,
-            assignments: nextAssignments,
-            unassigned: nextUnassigned,
-            total_assigned: nextAssignments.length,
-            total_unassigned: nextUnassigned.length,
-          },
-        };
-      });
-
-      setDispatchNowMs(now);
+      applyResolveResponse(res);
     } finally {
       setBusy(false);
     }
@@ -1066,10 +1148,69 @@ export default function App() {
                 onSelectRoad={setSelectedRoad}
                 onDisruptRoad={handleDisruptRoad}
                 onToggleShelterAvailability={handleToggleShelterAvailability}
-                onStateChangedByAomi={async () => {
-                  const [scen, roadRes] = await Promise.all([fetchScenario(), fetchMapRoads()]);
+                teamPositions={getLiveTeamPositions()}
+                onStateChangedByAomi={async ({
+                  intent,
+                  dispatchAction,
+                  resolveAction,
+                  returnToBaseAction,
+                }) => {
+                  const scen = await fetchScenario();
                   setScenario(scen);
-                  setRoads(roadRes.edges);
+                  if (intent === "disrupt_road") {
+                    const roadRes = await fetchMapRoads();
+                    setRoads(roadRes.edges);
+                  }
+                  if (resolveAction) {
+                    applyResolveResponse(resolveAction);
+                  } else {
+                    const resolvedIds = new Set(
+                      scen.incidents.filter((i) => i.status === "resolved").map((i) => i.id)
+                    );
+                    if (resolvedIds.size > 0) {
+                      setDispatchLegs((prev) =>
+                        prev.filter((l) => l.kind !== "incident" || !resolvedIds.has(l.incidentId))
+                      );
+                    }
+                  }
+                  if (returnToBaseAction && returnToBaseAction.path_coords.length >= 2) {
+                    const now = Date.now();
+                    const rtbLeg: ActiveDispatchLeg = {
+                      teamId: returnToBaseAction.team_id,
+                      teamName: returnToBaseAction.team_name,
+                      incidentId: "base",
+                      incidentLabel: "Base",
+                      kind: "return_to_base",
+                      pathCoords: returnToBaseAction.path_coords,
+                      travelTimeSec: returnToBaseAction.travel_time_sec,
+                      startedAtMs: now,
+                    };
+                    setDispatchLegs((prev) => [
+                      ...prev.filter((l) => l.teamId !== returnToBaseAction.team_id),
+                      rtbLeg,
+                    ]);
+                    setDispatchNowMs(now);
+                  }
+                  if (dispatchAction && dispatchAction.path_coords.length >= 2) {
+                    const now = Date.now();
+                    const newLeg: ActiveDispatchLeg = {
+                      teamId: dispatchAction.team_id,
+                      teamName: dispatchAction.team_name,
+                      incidentId: dispatchAction.incident_id,
+                      incidentLabel: dispatchAction.incident_label,
+                      kind: "incident",
+                      pathCoords: dispatchAction.path_coords,
+                      travelTimeSec: dispatchAction.travel_time_sec,
+                      startedAtMs: now,
+                      busyWaitSec: dispatchAction.busy_wait_sec,
+                      bufferSec: dispatchAction.buffer_sec,
+                    };
+                    setDispatchLegs((prev) => [
+                      ...prev.filter((l) => l.teamId !== dispatchAction.team_id),
+                      newLeg,
+                    ]);
+                    setDispatchNowMs(now);
+                  }
                 }}
                 layers={layers}
                 onToggleLayer={(key) => setLayers((prev) => ({ ...prev, [key]: !prev[key] }))}

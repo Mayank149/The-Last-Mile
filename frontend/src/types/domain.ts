@@ -43,6 +43,9 @@ export interface RescueTeam {
   capacity: number;
   capabilities: string[];
   assigned_incident_ids: string[];
+  is_aerial?: boolean;
+  aomi_authorized?: boolean;
+  air_speed_kmh?: number;
 }
 
 export interface Shelter {
@@ -277,5 +280,24 @@ export interface AomiChatResponse {
     travel_time_sec: number;
     distance_m: number;
     path_coords: [number, number][];
+  } | null;
+  dispatch_action?: {
+    team_id: string;
+    team_name: string;
+    incident_id: string;
+    incident_label: string;
+    path_coords: [number, number][];
+    travel_time_sec: number;
+    busy_wait_sec?: number;
+    buffer_sec?: number;
+  } | null;
+  resolve_action?: ResolveIncidentsResponse | null;
+  return_to_base_action?: {
+    team_id: string;
+    team_name: string;
+    travel_time_sec: number;
+    distance_m: number;
+    path_coords: [number, number][];
+    is_aerial?: boolean;
   } | null;
 }

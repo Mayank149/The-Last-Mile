@@ -1,4 +1,4 @@
-import type { AllocationAssignment } from "../types/domain";
+import type { AllocationAssignment, Incident, RescueTeam } from "../types/domain";
 
 /**
  * Simulation playback speed relative to modelled travel time:
@@ -166,4 +166,111 @@ export function assignmentToDispatchLeg(
     routeTravelTimeSec: a.route_travel_time_sec,
     teamStatusAtAssign: a.team_status_at_assign,
   };
+}
+
+export interface TeamOperationalStatus {
+  label: string;
+  badgeCls: string;
+  arrivedIncidentIds: string[];
+}
+
+/**
+ * Single centralized source of truth for deriving a team's live operational status
+ * from scenario state (`team`, `incidents`) + active playback legs (`dispatchLegs`).
+ */
+export function getTeamOperationalStatus(params: {
+  team: RescueTeam;
+  incidents: Incident[];
+  dispatchLegs: ActiveDispatchLeg[];
+  assignmentDispatchStates: Record<string, AssignmentDispatchState>;
+  motionState?: string;
+}): TeamOperationalStatus {
+  const { team, incidents, dispatchLegs, assignmentDispatchStates, motionState } = params;
+  const resolvedIds = new Set(
+    incidents.filter((i) => i.status === "resolved").map((i) => i.id)
+  );
+  const teamLegs = dispatchLegs.filter((l) => l.teamId === team.id);
+  const shelterLeg = teamLegs.find((l) => l.kind === "shelter_run");
+  const returnLeg = teamLegs.find((l) => l.kind === "return_to_base");
+  const activeIncidentLegs = teamLegs.filter(
+    (l) => l.kind === "incident" && !resolvedIds.has(l.incidentId)
+  );
+
+  const shelterState = shelterLeg
+    ? assignmentDispatchStates[getAssignmentKey(shelterLeg.teamId, shelterLeg.incidentId)]
+    : undefined;
+  const returnState = returnLeg
+    ? assignmentDispatchStates[getAssignmentKey(returnLeg.teamId, returnLeg.incidentId)]
+    : undefined;
+  const incidentStates = activeIncidentLegs
+    .map((l) => assignmentDispatchStates[getAssignmentKey(l.teamId, l.incidentId)])
+    .filter((s): s is AssignmentDispatchState => Boolean(s));
+
+  if (shelterLeg && shelterState) {
+    if (shelterState.arrived) {
+      return { label: "AT SHELTER", badgeCls: "badge-ok", arrivedIncidentIds: [] };
+    }
+    return {
+      label: `TO SHELTER · ${formatEta(shelterState.remainingEtaSec)}`,
+      badgeCls: "badge-warn",
+      arrivedIncidentIds: [],
+    };
+  }
+
+  if (returnState) {
+    if (returnState.arrived || motionState === "at_base") {
+      return { label: "AT BASE", badgeCls: "badge-ok", arrivedIncidentIds: [] };
+    }
+    return {
+      label: `TO BASE · ${formatEta(returnState.remainingEtaSec)}`,
+      badgeCls: "badge-warn",
+      arrivedIncidentIds: [],
+    };
+  }
+
+  if (activeIncidentLegs.length > 0) {
+    const enRouteStates = incidentStates.filter((s) => !s.arrived);
+    const allArrived =
+      (incidentStates.length > 0 && enRouteStates.length === 0) || motionState === "arrived";
+    if (allArrived) {
+      const arrivedIds = activeIncidentLegs.map((l) => l.incidentId);
+      const incList = arrivedIds.map((id) => id.toUpperCase()).join(", ");
+      return {
+        label: `ARRIVED (${incList})`,
+        badgeCls: "badge-ok",
+        arrivedIncidentIds: arrivedIds,
+      };
+    }
+    if (enRouteStates.length > 0) {
+      const nextState = enRouteStates.reduce((best, s) =>
+        s.remainingEtaSec < best.remainingEtaSec ? s : best
+      );
+      return {
+        label: `EN ROUTE → ${nextState.incidentId.toUpperCase()} · ${formatEta(
+          nextState.remainingEtaSec
+        )}`,
+        badgeCls: "badge-critical",
+        arrivedIncidentIds: [],
+      };
+    }
+  }
+
+  const pendingAssigned = team.assigned_incident_ids.filter((id) => !resolvedIds.has(id));
+  if (pendingAssigned.length > 0) {
+    return {
+      label: `ASSIGNED (${pendingAssigned.map((id) => id.toUpperCase()).join(", ")})`,
+      badgeCls: "badge-info",
+      arrivedIncidentIds: [],
+    };
+  }
+
+  if (team.availability !== "available") {
+    const busyLabel =
+      team.busy_remaining_sec && team.busy_remaining_sec > 0
+        ? `BUSY · ${formatEta(team.busy_remaining_sec)} free`
+        : team.availability.toUpperCase();
+    return { label: busyLabel, badgeCls: "badge-warn", arrivedIncidentIds: [] };
+  }
+
+  return { label: "AT BASE", badgeCls: "badge-ok", arrivedIncidentIds: [] };
 }
