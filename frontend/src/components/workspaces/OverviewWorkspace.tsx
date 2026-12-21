@@ -86,12 +86,12 @@ const LAYER_ITEMS: {
   icon: typeof Route;
   activeColor: string;
 }[] = [
-  { key: "roads", label: "Roads", icon: Route, activeColor: "#22d3ee" },
-  { key: "routes", label: "Routes", icon: Navigation, activeColor: "#a855f7" },
-  { key: "incidents", label: "Incidents", icon: AlertTriangle, activeColor: "#fb7185" },
-  { key: "teams", label: "Teams", icon: Users, activeColor: "#818cf8" },
+  { key: "roads", label: "Roads", icon: Route, activeColor: "#94a3b8" },
+  { key: "routes", label: "Routes", icon: Navigation, activeColor: "#e2e8f0" },
+  { key: "incidents", label: "Incidents", icon: AlertTriangle, activeColor: "#ef4444" },
+  { key: "teams", label: "Teams", icon: Users, activeColor: "#10b981" },
   { key: "shelters", label: "Shelters", icon: Building2, activeColor: "#34d399" },
-  { key: "zones", label: "Zones", icon: Square, activeColor: "#c084fc" },
+  { key: "zones", label: "Zones", icon: Square, activeColor: "#f59e0b" },
 ];
 
 export default function OverviewWorkspace({
@@ -382,8 +382,8 @@ export default function OverviewWorkspace({
                 value={roadOperationalPct}
                 label={`${roadOperationalPct}%`}
                 sublabel="Roads Open"
-                accentFrom={metadata.disrupted_edge_count > 0 ? "#fbbf24" : "#22d3ee"}
-                accentTo={metadata.disrupted_edge_count > 0 ? "#f97316" : "#818cf8"}
+                accentFrom={metadata.disrupted_edge_count > 0 ? "#f59e0b" : "#10b981"}
+                accentTo={metadata.disrupted_edge_count > 0 ? "#ef4444" : "#cbd5e1"}
                 size={76}
               />
               <div className="tele-kpis-grid">

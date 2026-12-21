@@ -17,17 +17,17 @@
 ## Platform Tour
 
 ### 1. Command Cockpit & Live Situational Map
-Real OpenStreetMap road network for **Koramangala & Ejipura, Bengaluru** (`1,766` intersections, `4,449` road segments) with severity-coded pulsing incident beacons (`CRIT`, `HIGH`, `MED`), vehicle-specific rescue icons (**Rafts, Ambulances, Rescue Trucks, Recon**), spread-out **Relief Shelters**, and a **3D Sector Scanner**.
+Real OpenStreetMap road network for **Koramangala & Ejipura, Bengaluru** (`1,766` intersections, `4,449` road segments) rendered as a dark tactical HUD with severity-coded pulsing incident beacons (`CRIT`, `HIGH`, `MED`), realistic 3D tactical vehicle medallions (**Rafts, Ambulances, Fire/Rescue Trucks, Recon 4x4, Aerial Drone, Rescue Helicopter**), spread-out **Relief Shelters**, and an interactive enlargeable **3D Sector Scanner** (rendering unavailable shelters as red triangles).
 
 ![Command Cockpit Overview](docs/screenshots/command-cockpit-overview.png)
 
 ### 2. Real-Time Fleet Tracking, Simulation & OR-Tools Dispatch
-Separate **Route Simulation** (tests road reachability & detours without moving teams) from **OR-Tools Dispatch** (optimizes capability-matched assignments, handles shelter drop-off/resupply shuttles, and tracks live ETAs).
+Separate **Route Simulation** (tests road reachability & detours from teams' live positions without resetting moving units) from **OR-Tools Dispatch / Re-Dispatch** (optimizes capability-matched assignments, handles shelter drop-off/resupply shuttles, automatically frees busy units via real-time countdown, and clears route trails upon arrival). High-priority aerial units (**Falcon Aerial Drone** and **Garuda Rescue Helicopter**) fly straight-line paths bypassing road closures under AOMI's strict control.
 
 ![Live Fleet & Dispatch Controls](docs/screenshots/live-fleet-dispatch-controls.png)
 
 ### 3. AOMI — Advanced Operational Management Intelligence
-An independent AI operations copilot with live map access. Ask AOMI about blocked roads, optimal paths, or coverage gaps; instruct it to mark locations or assign teams—and it **actively critiques risky or mismatched decisions** (e.g., capability mismatches or closing primary arterials) with better alternatives.
+An agentic **Gemini function-calling** operations copilot with full Command Cockpit map parity. Ask AOMI about blocked roads, optimal paths, coverage gaps, or how the platform works; instruct it to mark/clear locations, toggle shelter availability, assign/dispatch/recall units (including straight-line aerial flight), or resolve incidents—and it **actively critiques risky or mismatched decisions** with better alternatives.
 
 ![AOMI AI Operations Copilot](docs/screenshots/aomi-assistant-workspace.png)
 
@@ -37,7 +37,7 @@ Extracts urgency, needed vehicle tag, concise operational summary, and recommend
 ![AI Incident Intake](docs/screenshots/ai-incident-intake.png)
 
 ### 5. Road Disruptions & Operations Queue (FR-02 / FR-03)
-Search all `4,449` OSM road segments, simulate closures (`Blocked`) or flood slowdowns (`Degraded 3×`), inspect before/after travel times, and manage the incident resolution queue.
+Search all `4,449` OSM road segments, simulate closures (`Blocked`) or flood slowdowns (`Degraded 3×`), inspect before/after travel times, and manage active vs. **Resolved Incidents** queues.
 
 ![Operations & Road Disruptions](docs/screenshots/operations-road-disruptions.png)
 
@@ -78,7 +78,7 @@ Open **`http://localhost:5173`** in your browser.
 
 ## Verification & Tests
 ```powershell
-# Backend test suite (16 tests across all modules + AOMI)
+# Backend test suite (19 tests across all modules + AOMI)
 python -m pytest -p no:anyio -p no:langsmith backend/tests -v
 
 # Frontend TypeScript & production build check

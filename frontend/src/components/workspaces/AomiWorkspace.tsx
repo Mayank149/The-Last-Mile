@@ -91,12 +91,12 @@ const QUICK_PROMPTS = [
 ];
 
 const LAYER_ITEMS = [
-  { key: "roads", label: "Roads", icon: Waypoints, activeColor: "#38bdf8" },
-  { key: "routes", label: "Routes", icon: Route, activeColor: "#c084fc" },
-  { key: "incidents", label: "Incidents", icon: Flame, activeColor: "#fb7185" },
-  { key: "teams", label: "Teams", icon: Users, activeColor: "#22d3ee" },
+  { key: "roads", label: "Roads", icon: Waypoints, activeColor: "#94a3b8" },
+  { key: "routes", label: "Routes", icon: Route, activeColor: "#e2e8f0" },
+  { key: "incidents", label: "Incidents", icon: Flame, activeColor: "#ef4444" },
+  { key: "teams", label: "Teams", icon: Users, activeColor: "#10b981" },
   { key: "shelters", label: "Shelters", icon: Building2, activeColor: "#34d399" },
-  { key: "zones", label: "Zones", icon: Square, activeColor: "#fbbf24" },
+  { key: "zones", label: "Zones", icon: Square, activeColor: "#f59e0b" },
 ] as const;
 
 function renderFormattedLine(line: string): React.ReactNode {
@@ -180,14 +180,27 @@ export default function AomiWorkspace({
   ]);
   const [sending, setSending] = useState(false);
   const [focusPin, setFocusPin] = useState<{ lat: number; lon: number; label: string } | null>(null);
-  const [aomiRoute, setAomiRoute] = useState<{ pathCoords: [number, number][]; label: string } | null>(
-    null
-  );
+  const [aomiRoute, setAomiRoute] = useState<{
+    pathCoords: [number, number][];
+    label: string;
+    teamId?: string;
+  } | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [turns]);
+
+  // Clear AOMI route automatically once the associated unit arrives at its destination
+  useEffect(() => {
+    if (!aomiRoute?.teamId) return;
+    const teamStates = Object.values(assignmentDispatchStates).filter(
+      (s) => s.teamId === aomiRoute.teamId
+    );
+    if (teamStates.length > 0 && teamStates.every((s) => s.arrived)) {
+      setAomiRoute(null);
+    }
+  }, [aomiRoute, assignmentDispatchStates]);
 
   async function handleSend(text: string, force = false) {
     const trimmed = text.trim();
@@ -209,9 +222,12 @@ export default function AomiWorkspace({
         setFocusPin(res.map_focus);
       }
       if (res.map_route) {
+        const trackedTeamId =
+          res.dispatch_action?.team_id ?? res.return_to_base_action?.team_id;
         setAomiRoute({
           pathCoords: res.map_route.path_coords,
           label: `${res.map_route.origin_label} → ${res.map_route.destination_label}`,
+          teamId: trackedTeamId,
         });
       }
       if (res.state_changed || res.dispatch_action || res.resolve_action || res.return_to_base_action) {

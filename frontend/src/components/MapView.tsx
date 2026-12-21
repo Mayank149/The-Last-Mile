@@ -51,6 +51,7 @@ interface AnimatedRouteEntry {
   startedAtMs: number;
   preTravelDelaySec: number;
   marker: L.Marker | null;
+  plannedPoly: L.Polyline | null;
   trail: L.Polyline | null;
   arrived: boolean;
   lastStatusKey: string;
@@ -174,50 +175,44 @@ function getTeamVehicleSpec(teamName: string, capabilities: string[] = []): {
 } {
   const lowerName = teamName.toLowerCase();
   if (lowerName.includes("drone") || lowerName.includes("falcon")) {
-    // Detailed Quadcopter Aerial Drone SVG
     return {
       vehicleLabel: "Aerial Drone",
-      color: "#06b6d4",
-      svg: `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="white" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8 8l2.5 2.5M16 8l-2.5 2.5M8 16l2.5-2.5M16 16l-2.5-2.5"/><rect x="9.5" y="9.5" width="5" height="5" rx="1.2" fill="rgba(255,255,255,0.28)"/></svg>`,
+      color: "#10b981",
+      svg: `<img src="/icons/aerial-drone.jpg" class="vehicle-icon-img" alt="Aerial Drone" />`,
     };
   }
   if (lowerName.includes("helicopter") || lowerName.includes("garuda")) {
-    // Detailed Rescue Helicopter SVG
     return {
       vehicleLabel: "Rescue Helicopter",
-      color: "#d97706",
-      svg: `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="white" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h16M11 6v3"/><path d="M7 10h8a4 4 0 0 1 4 4v1H6a2 2 0 0 1-2-2v-1a2 2 0 0 1 2-2z" fill="rgba(255,255,255,0.22)"/><path d="M19 13h3v-2M5 17h14M8 15v2m8-2v2"/></svg>`,
+      color: "#f59e0b",
+      svg: `<img src="/icons/rescue-helicopter.jpg" class="vehicle-icon-img" alt="Rescue Helicopter" />`,
     };
   }
   if (capabilities.includes("boat_rescue") || lowerName.includes("boat") || lowerName.includes("swift-water")) {
-    // Detailed Inflatable Rescue Raft / Swift-Water Boat SVG
     return {
       vehicleLabel: "Rescue Raft",
-      color: "#0284c7",
-      svg: `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="white" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 14c1.5-3.5 4.5-6 9-6s7.5 2.5 9 6c-1.5 2-4.5 3-9 3s-7.5-1-9-3z" fill="rgba(255,255,255,0.22)"/><path d="M7 13.5h10M9 10.5l-3-3M15 10.5l3-3"/><path d="M2 19c2 1.2 4 1.2 6 0s4-1.2 6 0 4 1.2 6 0"/></svg>`,
+      color: "#10b981",
+      svg: `<img src="/icons/rescue-raft.jpg" class="vehicle-icon-img" alt="Rescue Raft" />`,
     };
   }
   if (capabilities.includes("medical_aid") && !capabilities.includes("evacuation")) {
-    // Detailed Ambulance SVG with lightbar, cab, wheels & medical cross
     return {
       vehicleLabel: "Ambulance",
-      color: "#e11d48",
-      svg: `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="white" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4h3v1.5H9z" fill="white"/><rect x="2" y="6" width="13" height="10" rx="1.5" fill="rgba(255,255,255,0.16)"/><path d="M15 9h4.2l2.3 3.2V16H15V9z" fill="rgba(255,255,255,0.22)"/><circle cx="6.5" cy="17.5" r="1.8" fill="#0f172a"/><circle cx="18" cy="17.5" r="1.8" fill="#0f172a"/><path d="M8.5 8.5v5M6 11h5" stroke-width="2.2"/></svg>`,
+      color: "#ef4444",
+      svg: `<img src="/icons/ambulance.jpg" class="vehicle-icon-img" alt="Ambulance" />`,
     };
   }
   if (capabilities.includes("food_water") || capabilities.includes("shelter") || lowerName.includes("relief")) {
-    // Detailed Firetruck / Heavy Rescue Truck SVG with ladder & lightbar
     return {
       vehicleLabel: "Fire / Rescue Truck",
-      color: "#ea580c",
-      svg: `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="white" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 5h12M4 5V3.5M8 5V3.5M12 5V3.5"/><rect x="2" y="7" width="13" height="9" rx="1" fill="rgba(255,255,255,0.18)"/><path d="M15 8.5h4.5L22 12v4h-7V8.5z" fill="rgba(255,255,255,0.24)"/><path d="M5 10.5h7M5 13h4"/><circle cx="6" cy="17.5" r="1.8" fill="#0f172a"/><circle cx="18.5" cy="17.5" r="1.8" fill="#0f172a"/></svg>`,
+      color: "#ef4444",
+      svg: `<img src="/icons/fire-truck.jpg" class="vehicle-icon-img" alt="Fire Truck" />`,
     };
   }
-  // Detailed 4x4 Recon SUV SVG with roof rack & lightbar
   return {
     vehicleLabel: "Recon 4x4",
-    color: "#3b82f6",
-    svg: `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="white" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 6h9"/><path d="M4.5 11.5L7 7h8.5l2.5 4.5" fill="rgba(255,255,255,0.18)"/><rect x="2.5" y="11.5" width="19" height="5" rx="1.5" fill="rgba(255,255,255,0.22)"/><circle cx="7" cy="17.5" r="1.8" fill="#0f172a"/><circle cx="17" cy="17.5" r="1.8" fill="#0f172a"/></svg>`,
+    color: "#22c55e",
+    svg: `<img src="/icons/recon-suv.jpg" class="vehicle-icon-img" alt="Recon 4x4" />`,
   };
 }
 
@@ -317,15 +312,16 @@ function MapView({
       maxZoom: 19,
     }).addTo(map);
 
-    // Single outside blue box covering the entire operational area
+    // Tactical emerald operational sector perimeter
     L.rectangle(
       [
         [bbox.south, bbox.west],
         [bbox.north, bbox.east],
       ],
       {
-        color: "#2563eb",
-        weight: 2,
+        color: "#10b981",
+        weight: 1.8,
+        dashArray: "8 5",
         fill: false,
       }
     ).addTo(map);
@@ -430,15 +426,18 @@ function MapView({
 
     for (const edge of roads) {
       const isSelected = edge.id === selectedRoadId;
+      const isMajor = edge.road_type === "primary" || edge.road_type === "secondary" || edge.road_type === "trunk";
       const color = isSelected
-        ? "#e879f9"
+        ? "#34d399"
         : edge.status === "blocked"
-        ? "#fb7185"
+        ? "#ef4444"
         : edge.status === "degraded"
-        ? "#fbbf24"
-        : "#22d3ee";
-      const weight = isSelected ? 6 : edge.status === "open" ? 2.5 : 4.5;
-      const opacity = isSelected ? 1.0 : edge.status === "open" ? 0.5 : 0.9;
+        ? "#f59e0b"
+        : isMajor
+        ? "#64748b"
+        : "#334155";
+      const weight = isSelected ? 6 : edge.status === "open" ? (isMajor ? 3 : 2) : 4.5;
+      const opacity = isSelected ? 1.0 : edge.status === "open" ? (isMajor ? 0.65 : 0.45) : 0.92;
 
       const poly = L.polyline(edge.coords, {
         color,
@@ -487,13 +486,12 @@ function MapView({
       if (a.path_coords.length === 0) continue;
       const key = getAssignmentKey(a.team_id, a.incident_id);
       const state = assignmentDispatchStates[key];
+      if (state?.arrived) continue;
       const statusKey = state
-        ? state.arrived
-          ? "arrived"
-          : formatEta(state.remainingEtaSec)
+        ? formatEta(state.remainingEtaSec)
         : "static";
       const poly = L.polyline(a.path_coords, {
-        color: "#a855f7",
+        color: "#10b981",
         weight: 4,
         opacity: 0.78,
         dashArray: "8 4",
@@ -513,9 +511,10 @@ function MapView({
 
     if (aomiRoute && aomiRoute.pathCoords.length >= 2) {
       L.polyline(aomiRoute.pathCoords, {
-        color: "#f472b6",
-        weight: 5.5,
-        opacity: 0.95,
+        color: "#10b981",
+        weight: 5,
+        opacity: 0.9,
+        dashArray: "8 5",
         interactive: false,
       }).addTo(groups.routes);
     }
@@ -523,12 +522,12 @@ function MapView({
     if (aomiFocusPin) {
       const focusIcon = L.divIcon({
         className: "aomi-focus-wrapper",
-        html: `<div class="incident-beacon incident-beacon--critical" style="--inc-color: #c084fc">
+        html: `<div class="incident-beacon incident-beacon--critical" style="--inc-color: #ef4444">
           <div class="incident-beacon-ring"></div>
-          <div class="incident-beacon-core" style="background:#a855f7;">
+          <div class="incident-beacon-core" style="background:#ef4444;">
             <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="white" stroke-width="2.5"><circle cx="12" cy="12" r="4"/></svg>
           </div>
-          <div class="incident-beacon-tag" style="border-color:#c084fc;">AOMI · ${aomiFocusPin.label}</div>
+          <div class="incident-beacon-tag" style="border-color:#ef4444;">AOMI · ${aomiFocusPin.label}</div>
         </div>`,
         iconSize: [140, 46],
         iconAnchor: [70, 18],
@@ -577,10 +576,13 @@ function MapView({
   useEffect(() => {
     for (const [key, entry] of allocatedPolylinesRef.current.entries()) {
       const state = assignmentDispatchStates[key];
+      if (state?.arrived) {
+        entry.poly.remove();
+        allocatedPolylinesRef.current.delete(key);
+        continue;
+      }
       const nextKey = state
-        ? state.arrived
-          ? "arrived"
-          : formatEta(state.remainingEtaSec)
+        ? formatEta(state.remainingEtaSec)
         : "static";
       if (nextKey !== entry.lastKey) {
         entry.lastKey = nextKey;
@@ -596,7 +598,7 @@ function MapView({
     groups.shelters.clearLayers();
     if (!layers.shelters) return;
 
-    const shelterSvg = `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V9l7-6 7 6v12"/><path d="M12 10v5M9.5 12.5h5"/></svg>`;
+    const shelterSvg = `<img src="/icons/shelter.jpg" class="shelter-icon-img" alt="Shelter" />`;
 
     for (const sh of shelters) {
       const isUnavailable = sh.availability === "unavailable";
@@ -912,7 +914,16 @@ function MapView({
             onTeamArrivedRef.current?.(entry.teamId);
           }
         }
-        if (entry.trail && (shouldUpdateTrails || arrived)) {
+        if (arrived) {
+          if (entry.plannedPoly) {
+            entry.plannedPoly.remove();
+            entry.plannedPoly = null;
+          }
+          if (entry.trail) {
+            entry.trail.remove();
+            entry.trail = null;
+          }
+        } else if (entry.trail && shouldUpdateTrails) {
           entry.trail.setLatLngs(trailCoords);
         }
       }
@@ -952,11 +963,12 @@ function MapView({
         : Math.max(1, Math.ceil(routeDurationSec - elapsedSimSec));
       const initialStatusKey = initialArrived ? "arrived" : formatEta(initialRemaining);
 
+      let plannedPoly: L.Polyline | null = null;
       let trail: L.Polyline | null = null;
-      if (layers.routes) {
+      if (layers.routes && !initialArrived) {
         // Full planned route (clearly visible for shelter_run, return_to_base, and allocation)
         const isShuttleOrReturn = route.type === "shelter_run" || route.type === "return_to_base";
-        L.polyline(route.pathCoords, {
+        plannedPoly = L.polyline(route.pathCoords, {
           color: route.color,
           weight: isShuttleOrReturn ? 4 : 3,
           opacity: isShuttleOrReturn ? 0.85 : 0.45,
@@ -1011,6 +1023,7 @@ function MapView({
         startedAtMs: route.startedAtMs,
         preTravelDelaySec: route.preTravelDelaySec ?? 0,
         marker,
+        plannedPoly,
         trail,
         arrived: initialArrived,
         lastStatusKey: initialStatusKey,

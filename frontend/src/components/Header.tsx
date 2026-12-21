@@ -1,4 +1,4 @@
-import { Menu, Play, RotateCcw, Shield, MapPin, Activity, X } from "lucide-react";
+import { Menu, Play, RotateCcw, MapPin, Activity, X } from "lucide-react";
 import type { ScenarioMetadata } from "../types/domain";
 import InfoButton from "./InfoButton";
 
@@ -39,12 +39,17 @@ export default function Header({
           <div className="brand-lockup">
             <div className="brand-logo" aria-hidden="true">
               <div className="brand-orbit-ring" />
-              <Shield size={18} className="brand-icon" />
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" className="brand-icon">
+                <circle cx="12" cy="12" r="8.5" stroke="currentColor" strokeWidth="1.6" strokeDasharray="3 2" />
+                <circle cx="12" cy="12" r="4" stroke="#10b981" strokeWidth="1.8" />
+                <circle cx="12" cy="12" r="1.5" fill="#ef4444" />
+                <path d="M12 2v3M12 19v3M2 12h3M19 12h3" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+              </svg>
             </div>
             <div className="brand-text">
               <div className="brand-title-row">
                 <h1 className="brand-title">THE LAST MILE</h1>
-                <span className="brand-tag">CYBER-OPS v0.1</span>
+                <span className="brand-tag">CMD-OPS v2.0</span>
               </div>
               <p className="brand-subtitle">
                 AI-Assisted Emergency Intelligence &amp; Resource Allocation

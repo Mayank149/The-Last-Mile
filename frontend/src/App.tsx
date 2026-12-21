@@ -60,6 +60,29 @@ function getInitialWorkspace(): WorkspaceId {
   return validWorkspaces.includes(hash) ? hash : "overview";
 }
 
+function buildStraightLineFlight(
+  origin: Coordinates,
+  dest: Coordinates,
+  speedKmh = 40
+): { path_coords: [number, number][]; travel_time_sec: number } {
+  const R = 6371000;
+  const toRad = (d: number) => (d * Math.PI) / 180;
+  const dLat = toRad(dest.lat - origin.lat);
+  const dLon = toRad(dest.lon - origin.lon);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(origin.lat)) * Math.cos(toRad(dest.lat)) * Math.sin(dLon / 2) ** 2;
+  const distM = R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  const speedMps = Math.max(speedKmh, 25) / 3.6;
+  const travelSec = distM > 5 ? Math.round(distM / speedMps + 150) : 0;
+  const steps = 12;
+  const path_coords: [number, number][] = Array.from({ length: steps + 1 }, (_, i) => [
+    Number((origin.lat + (dest.lat - origin.lat) * (i / steps)).toFixed(6)),
+    Number((origin.lon + (dest.lon - origin.lon) * (i / steps)).toFixed(6)),
+  ]);
+  return { path_coords, travel_time_sec: Math.max(travelSec, 60) };
+}
+
 export default function App() {
   const [scenario, setScenario] = useState<ScenarioResponse | null>(null);
   const [roads, setRoads] = useState<RoadEdge[]>([]);
@@ -355,6 +378,21 @@ export default function App() {
           let routed: Awaited<ReturnType<typeof rerouteActiveLeg>> | null = null;
 
           for (const candidateShelter of sheltersByProximity) {
+            if (chosenTeam.is_aerial) {
+              const flight = buildStraightLineFlight(
+                originCoords,
+                candidateShelter.coordinates,
+                chosenTeam.air_speed_kmh || 40
+              );
+              chosenShelter = candidateShelter;
+              routed = {
+                reachable: true,
+                travel_time_sec: flight.travel_time_sec,
+                distance_m: 0,
+                path_coords: flight.path_coords,
+              };
+              break;
+            }
             const res = await rerouteActiveLeg(originCoords, candidateShelter.coordinates);
             if (res.reachable && res.path_coords.length >= 2 && res.travel_time_sec) {
               chosenShelter = candidateShelter;
@@ -432,13 +470,28 @@ export default function App() {
           }
           const target = leg.returnTarget!;
           const fromPos = leg.pathCoords[leg.pathCoords.length - 1];
+          const teamObj = scenario.teams.find((t) => t.id === leg.teamId);
           try {
-            const routed = await rerouteActiveLeg(
-              { lat: fromPos[0], lon: fromPos[1] },
-              target.coords
-            );
-            if (!routed.reachable || routed.path_coords.length < 2 || !routed.travel_time_sec) {
-              continue;
+            let pathCoords: [number, number][];
+            let travelSec: number;
+            if (teamObj?.is_aerial) {
+              const flight = buildStraightLineFlight(
+                { lat: fromPos[0], lon: fromPos[1] },
+                target.coords,
+                teamObj.air_speed_kmh || 40
+              );
+              pathCoords = flight.path_coords;
+              travelSec = flight.travel_time_sec;
+            } else {
+              const routed = await rerouteActiveLeg(
+                { lat: fromPos[0], lon: fromPos[1] },
+                target.coords
+              );
+              if (!routed.reachable || routed.path_coords.length < 2 || !routed.travel_time_sec) {
+                continue;
+              }
+              pathCoords = routed.path_coords;
+              travelSec = Math.max(routed.travel_time_sec, 60);
             }
             const nextLeg: ActiveDispatchLeg = {
               teamId: leg.teamId,
@@ -446,8 +499,8 @@ export default function App() {
               incidentId: target.incidentId,
               incidentLabel: target.incidentLabel,
               kind: target.kind === "incident" ? "incident" : "return_to_base",
-              pathCoords: routed.path_coords,
-              travelTimeSec: Math.max(routed.travel_time_sec, 60),
+              pathCoords,
+              travelTimeSec: travelSec,
               startedAtMs: now,
             };
             setDispatchLegs((prev) => [
