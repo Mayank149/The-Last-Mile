@@ -62,26 +62,6 @@ def get_scenario() -> dict:
     }
 
 
-# Serve built React frontend in production (e.g. Render single-service deployment)
-FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
-if FRONTEND_DIST.exists():
-    assets_dir = FRONTEND_DIST / "assets"
-    icons_dir = FRONTEND_DIST / "icons"
-    if assets_dir.exists():
-        app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
-    if icons_dir.exists():
-        app.mount("/icons", StaticFiles(directory=str(icons_dir)), name="icons")
-
-    @app.get("/{full_path:path}")
-    def serve_spa(full_path: str):
-        if full_path.startswith("api/"):
-            raise HTTPException(status_code=404, detail="API endpoint not found.")
-        candidate = (FRONTEND_DIST / full_path).resolve()
-        if full_path and candidate.is_file() and FRONTEND_DIST in candidate.parents:
-            return FileResponse(str(candidate))
-        return FileResponse(str(FRONTEND_DIST / "index.html"))
-
-
 @app.get("/api/map/roads")
 def get_map_roads() -> dict:
     s = get_state()
